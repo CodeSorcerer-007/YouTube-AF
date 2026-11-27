@@ -1,0 +1,17 @@
+! Title: A/F EasyPrivacy Trackers
+! Description: High-confidence tracking and telemetry filter list
+! Version: 1.0.2
+
+||scorecardresearch.com^
+||quantserve.com^
+||adsystem.com^
+||app-measurement.com^
+||firebase-settings.crashlytics.com^
+||firebaseinstallations.googleapis.com^
+||crashlytics.com^
+||branch.io^
+||adjust.com^
+||appsflyer.com^
+||hotjar.com^
+||clarity.ms^
+||fullstory.com^

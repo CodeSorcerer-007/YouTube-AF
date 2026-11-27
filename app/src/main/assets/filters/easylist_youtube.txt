@@ -1,0 +1,106 @@
+! Title: A/F YouTube Core Filter List (EasyList + YouTube Shields)
+! Description: Network blocking and cosmetic element hiding filters for YouTube
+! Version: 1.0.4
+! Last modified: 2026-11-20
+! Expires: 4 days
+
+! ==========================================
+! Advertising & Tracking Domains
+! ==========================================
+||googleads.g.doubleclick.net^
+||pubads.g.doubleclick.net^
+||securepubads.g.doubleclick.net^
+||pagead2.googlesyndication.com^
+||ad.doubleclick.net^
+||static.doubleclick.net^
+||stats.g.doubleclick.net^
+||www.googleadservices.com^
+||tpc.googlesyndication.com^
+||pagead2.googleadservices.com^
+||googletagservices.com^
+||adservice.google.com^
+||adservice.google.ca^
+||adservice.google.co.uk^
+||adservice.google.de^
+||adservice.google.fr^
+||adservice.google.com.au^
+||google-analytics.com^
+||analytics.google.com^
+||googletagmanager.com^
+
+! YouTube Ad & Telemetry Endpoints
+||play.google.com/log$xhr
+||play.google.com/log?*
+||www.youtube.com/api/stats/ads?*
+||www.youtube.com/api/stats/qoe?*adformat=*
+||www.youtube.com/api/stats/atr?*
+||www.youtube.com/pagead/*
+||www.youtube.com/ptracking*
+||www.youtube.com/get_midroll_info*
+||www.youtube.com/youtubei/v1/log_event*
+||m.youtube.com/api/stats/ads*
+||m.youtube.com/pagead/*
+||m.youtube.com/ptracking*
+||m.youtube.com/youtubei/v1/log_event*
+||youtube.com/api/stats/ads*
+||youtube.com/pagead/*
+||youtube.com/ptracking*
+
+! Third Party Ad Networks & Trackers
+||scorecardresearch.com^
+||quantserve.com^
+||adsystem.com^
+||amazon-adsystem.com^
+||adnxs.com^
+||criteo.com^
+||casalemedia.com^
+||rubiconproject.com^
+||openx.net^
+||moatads.com^
+||doubleverify.com^
+
+! ==========================================
+! Allowlist / Whitelist (Never break video/auth)
+! ==========================================
+@@||googlevideo.com^
+@@||*.googlevideo.com^
+@@||ytimg.com^
+@@||*.ytimg.com^
+@@||i.ytimg.com^
+@@||accounts.google.com^
+@@||accounts.youtube.com^
+@@||myaccount.google.com^
+@@||apis.google.com^
+@@||ssl.gstatic.com^
+@@||fonts.gstatic.com^
+@@||fonts.googleapis.com^
+@@||youtube.com/videoplayback*
+@@||m.youtube.com/watch*
+@@||m.youtube.com/results*
+@@||m.youtube.com/channel*
+@@||m.youtube.com/feed*
+
+! ==========================================
+! Cosmetic / Element Hiding Selectors
+! ==========================================
+m.youtube.com##.ytp-ad-module
+m.youtube.com##.ytp-ad-overlay-container
+m.youtube.com##.ytp-ad-message-container
+m.youtube.com##.ytp-ad-player-overlay
+m.youtube.com##.ytp-ad-skip-button-container
+m.youtube.com##.ytp-ad-preview-container
+m.youtube.com##.ytp-ad-image-overlay
+m.youtube.com##.ytp-ad-text
+m.youtube.com##ytm-promoted-sparkles-web-renderer
+m.youtube.com##ytm-promoted-sparkles-text-search-web-renderer
+m.youtube.com##ytm-companion-ad-renderer
+m.youtube.com##ytm-ad-slot-renderer
+m.youtube.com##ytd-promoted-video-renderer
+m.youtube.com##ytd-compact-promoted-video-renderer
+m.youtube.com##ytd-in-feed-ad-layout-renderer
+m.youtube.com##ytd-banner-promo-renderer
+m.youtube.com##ytd-statement-banner-renderer
+m.youtube.com##.sparkles-light-cta
+m.youtube.com##ytm-paid-content-overlay-renderer
+m.youtube.com##ytm-statement-banner-renderer
+m.youtube.com##ytm-companion-slot

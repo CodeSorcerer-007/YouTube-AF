@@ -1,0 +1,28 @@
+# Gradle / Android build artifacts
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.navigation/
+output.json
+
+# Local environment & signing secrets (never commit!)
+local.properties
+*.keystore
+*.jks
+*.p12
+*.pepk
+
+# IDE & OS files
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
+*.hprof
+
+# Local brag/Hyperframes generation workspace (README embeds docs/af-youtube-showcase.gif)
+brag-output/
+node_modules/
+.hyperframes/
