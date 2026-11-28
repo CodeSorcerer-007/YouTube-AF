@@ -41,7 +41,8 @@ interface LayoutStateListener {
         isWatchPage: Boolean,
         isVerticalVideo: Boolean,
         isShortsPage: Boolean,
-        controlsVisible: Boolean
+        controlsVisible: Boolean,
+        hasOpenOverlay: Boolean = false
     )
 }
 
@@ -152,6 +153,8 @@ class YouTubeWebView(
     private var playerBottomCssPx: Float = 266f
 
     private var customWebViewClient: YouTubeWebViewClient? = null
+    @Volatile
+    private var lastRealWindowVisibility: Int = View.VISIBLE
     private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
     private var swipeDownStartX: Float = 0f
     private var swipeDownStartY: Float = 0f
@@ -163,6 +166,7 @@ class YouTubeWebView(
         configureSecureSettings(initialDesktopMode, initialIsDarkAppearance)
         setupClients()
         setupMessagingBridge()
+        setupDocumentStartScript()
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -258,11 +262,16 @@ class YouTubeWebView(
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
+        val wasHidden = lastRealWindowVisibility != View.VISIBLE
+        lastRealWindowVisibility = visibility
         if (visibility != View.VISIBLE && keepBackgroundAudioAlive) {
             super.onWindowVisibilityChanged(View.VISIBLE)
             return
         }
         super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE && wasHidden) {
+            forceVideoRepaint()
+        }
     }
 
     private fun resolveJsThemeName(mode: AppThemeMode, isDarkAppearance: Boolean): String {
@@ -392,6 +401,29 @@ class YouTubeWebView(
         }
     }
 
+    private fun setupDocumentStartScript() {
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                val scriptlet = YouTubeWebViewClient.loadShieldScriptlet(context)
+                if (scriptlet.isNotEmpty()) {
+                    val bootstrap = YouTubeWebViewClient.buildConfigJs(engine, this) + "\n" + scriptlet
+                    WebViewCompat.addDocumentStartJavaScript(
+                        this,
+                        bootstrap,
+                        setOf(
+                            "https://youtube.com",
+                            "https://*.youtube.com",
+                            "https://youtube-nocookie.com",
+                            "https://*.youtube-nocookie.com"
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("AFShields", "DocumentStartScript registration skipped: ${e.message}")
+        }
+    }
+
     private fun handleBridgePayload(rawJson: String) {
         val json = runCatching { JSONObject(rawJson) }.getOrNull() ?: return
         when (json.optString("type")) {
@@ -447,7 +479,8 @@ class YouTubeWebView(
                         isWatchPage = json.optBoolean("isWatchPage", false),
                         isVerticalVideo = json.optBoolean("isVertical", false),
                         isShortsPage = json.optBoolean("isShortsPage", false),
-                        controlsVisible = json.optBoolean("controlsVisible", false)
+                        controlsVisible = json.optBoolean("controlsVisible", false),
+                        hasOpenOverlay = json.optBoolean("hasOpenOverlay", false)
                     )
                 }
             }
@@ -781,16 +814,94 @@ class YouTubeWebView(
         }, 120L)
     }
 
+    fun forceVideoRepaint() {
+        post {
+            requestLayout()
+            invalidate()
+            evaluateJavascript(
+                "if (typeof window.__af_repaint_video === 'function') { window.__af_repaint_video(); } else { window.dispatchEvent(new Event('resize')); }",
+                null
+            )
+        }
+        postDelayed({
+            requestLayout()
+            invalidate()
+            evaluateJavascript(
+                "if (typeof window.__af_repaint_video === 'function') { window.__af_repaint_video(); }",
+                null
+            )
+        }, 140L)
+    }
+
+    fun onHostResume(inPipMode: Boolean) {
+        if (!inPipMode) {
+            setPipMode(false)
+            if (keepBackgroundAudioAlive) {
+                forceVideoRepaint()
+            }
+        }
+    }
+
     fun parkAndSilence() {
         isMiniPlayerTouchLocked = false
         keepBackgroundAudioAlive = false
         pausePlaybackExplicitly()
         setInAppMiniPlayer(false)
+        setFullscreenExtendedMode(false)
+        customWebViewClient?.pendingClearHistoryOnCommit = true
+        clearHistory()
         loadUrl("about:blank")
     }
 
     fun exitPlayerFullscreen() {
         evaluateJavascript("if (typeof window.__af_exit_fullscreen === 'function') { window.__af_exit_fullscreen(); }", null)
+    }
+
+    private fun findPreviousNonBlankStepOffset(): Int? {
+        val history = copyBackForwardList()
+        val cur = history.currentIndex
+        for (i in (cur - 1) downTo 0) {
+            val itemUrl = history.getItemAtIndex(i)?.url.orEmpty()
+            if (itemUrl.isNotBlank() && !itemUrl.startsWith("about:")) {
+                return i - cur
+            }
+        }
+        return null
+    }
+
+    fun canGoBackSkippingBlank(): Boolean = findPreviousNonBlankStepOffset() != null
+
+    fun goBackSkippingBlank(): Boolean {
+        val offset = findPreviousNonBlankStepOffset() ?: return false
+        if (canGoBackOrForward(offset)) {
+            goBackOrForward(offset)
+            return true
+        }
+        return false
+    }
+
+    fun isAtRootHome(): Boolean {
+        val raw = url?.takeIf { it.startsWith("http") }
+            ?: customWebViewClient?.lastCommittedUrl.orEmpty()
+        if (raw.isBlank()) return true
+        val uri = Uri.parse(raw)
+        val path = uri.path.orEmpty()
+        val hasContentQuery = !uri.getQueryParameter("v").isNullOrBlank() ||
+            !uri.getQueryParameter("search_query").isNullOrBlank()
+        return (path.isEmpty() || path == "/") && !hasContentQuery
+    }
+
+    fun tryDismissInPageOverlay(onResult: (Boolean) -> Unit) {
+        val currentUrl = url.orEmpty()
+        if (!currentUrl.startsWith("http")) {
+            onResult(false)
+            return
+        }
+        evaluateJavascript(
+            "(function(){ try { return typeof window.__af_try_dismiss_overlay === 'function' ? !!window.__af_try_dismiss_overlay() : false; } catch(e) { return false; } })();"
+        ) { raw ->
+            onResult(raw == "true")
+        }
     }
 
     fun closeMiniPlayer() {
@@ -811,12 +922,38 @@ class YouTubeWebView(
     }
 
     fun openYouTubeHome() {
+        customWebViewClient?.pendingOpenSearchOnFinish = false
         loadUrl(if (isDesktopModeActive) YOUTUBE_DESKTOP_URL else YOUTUBE_MOBILE_URL)
     }
 
     fun openYouTubeSearch() {
-        val base = if (isDesktopModeActive) YOUTUBE_DESKTOP_URL else YOUTUBE_MOBILE_URL
-        loadUrl("${base}results")
+        val currentUrl = url.orEmpty()
+        if (currentUrl.contains("youtube.com", ignoreCase = true) && !currentUrl.startsWith("about:")) {
+            evaluateJavascript(
+                "(function(){ return typeof window.__af_open_search === 'function' ? window.__af_open_search() : 'need_load'; })();"
+            ) { result ->
+                val status = result?.trim('"')
+                if (status == "opened") {
+                    requestFocus()
+                } else {
+                    customWebViewClient?.pendingOpenSearchOnFinish = true
+                    loadUrl(if (isDesktopModeActive) YOUTUBE_DESKTOP_URL else YOUTUBE_MOBILE_URL)
+                }
+            }
+        } else {
+            customWebViewClient?.pendingOpenSearchOnFinish = true
+            loadUrl(if (isDesktopModeActive) YOUTUBE_DESKTOP_URL else YOUTUBE_MOBILE_URL)
+        }
+    }
+
+    fun triggerInPageSearchAfterLoad() {
+        postDelayed({
+            evaluateJavascript(
+                "if (typeof window.__af_open_search === 'function') { window.__af_open_search(); }",
+                null
+            )
+            requestFocus()
+        }, 180L)
     }
 
     fun reloadCurrentPage() {

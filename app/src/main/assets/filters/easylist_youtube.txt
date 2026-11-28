@@ -37,10 +37,12 @@
 ||www.youtube.com/pagead/*
 ||www.youtube.com/ptracking*
 ||www.youtube.com/get_midroll_info*
+||www.youtube.com/ytcs/adinteraction*
 ||www.youtube.com/youtubei/v1/log_event*
 ||m.youtube.com/api/stats/ads*
 ||m.youtube.com/pagead/*
 ||m.youtube.com/ptracking*
+||m.youtube.com/ytcs/adinteraction*
 ||m.youtube.com/youtubei/v1/log_event*
 ||youtube.com/api/stats/ads*
 ||youtube.com/pagead/*

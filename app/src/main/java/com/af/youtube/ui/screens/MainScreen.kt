@@ -136,6 +136,7 @@ fun MainScreen(
     onPlayerRectChanged: (Rect?) -> Unit,
     onRequestEnterPip: () -> Unit,
     onWebViewAttached: (YouTubeWebView) -> Unit,
+    isMainScreenVisible: Boolean = true,
     onNavigateToSettings: () -> Unit
 ) {
     val context = LocalContext.current
@@ -252,7 +253,8 @@ fun MainScreen(
                     isWatchPage: Boolean,
                     isVerticalVideo: Boolean,
                     isShortsPage: Boolean,
-                    controlsVisible: Boolean
+                    controlsVisible: Boolean,
+                    hasOpenOverlay: Boolean
                 ) {
                     val isForeground = (slotIndex == activeSlotLatest.value)
                     val isMinimizedAudio = (slotIndex == minimizedSlotLatest.value)
@@ -278,7 +280,8 @@ fun MainScreen(
                             isWatchPage = isWatchPage,
                             isVertical = isVerticalVideo,
                             isShortsPage = isShortsPage,
-                            controlsVisible = controlsVisible
+                            controlsVisible = controlsVisible,
+                            hasOpenOverlay = hasOpenOverlay
                         )
                     }
 
@@ -404,7 +407,7 @@ fun MainScreen(
                     lastBrowseUrlBySlot[slotIndex] = updatedUrl
                 }
                 if (slotIndex == activeSlotLatest.value) {
-                    viewModel.setCanGoBack(webViewSlots[slotIndex]?.canGoBack() == true)
+                    viewModel.setCanGoBack(webViewSlots[slotIndex]?.canGoBackSkippingBlank() == true)
                 }
             },
             onMainFrameErrorListener = { errorCode, description, failingUrl ->
@@ -484,7 +487,7 @@ fun MainScreen(
 
     LaunchedEffect(uiState.activeSlot, uiState.minimizedSlot, foregroundWebView, audioWebView) {
         audioWebView?.let(onWebViewAttached)
-        viewModel.setCanGoBack(foregroundWebView?.canGoBack() == true)
+        viewModel.setCanGoBack(foregroundWebView?.canGoBackSkippingBlank() == true)
     }
 
     LaunchedEffect(
@@ -513,17 +516,37 @@ fun MainScreen(
             audioWebView?.setInAppMiniPlayer(false)
             audioWebView?.setPipMode(true)
         } else {
-            webViewSlots.forEach { wv -> wv?.setPipMode(false) }
-            uiState.minimizedSlot?.let { mSlot ->
-                webViewSlots[mSlot]?.setInAppMiniPlayer(true)
-                webViewSlots[mSlot]?.isMiniPlayerTouchLocked = true
+            webViewSlots.forEach { wv ->
+                wv?.setPipMode(false)
+                if (!isAnyFullscreenLatest.value) {
+                    wv?.setFullscreenExtendedMode(false)
+                    wv?.exitPlayerFullscreen()
+                }
+            }
+            if (configuration.orientation == Configuration.ORIENTATION_PORTRAIT &&
+                isAnyFullscreenLatest.value && !uiState.isVerticalVideo
+            ) {
+                customViewCallback?.onCustomViewHidden()
+                fullscreenListener.onExitFullscreen()
+                viewModel.forceExitHtml5Fullscreen()
+                webViewSlots[uiState.activeSlot]?.exitPlayerFullscreen()
+            }
+            val minimized = uiState.minimizedSlot
+            if (minimized != null) {
+                webViewSlots[minimized]?.setInAppMiniPlayer(true)
+                webViewSlots[minimized]?.isMiniPlayerTouchLocked = true
+                webViewSlots[minimized]?.forceVideoRepaint()
+            } else {
+                webViewSlots[uiState.activeSlot]?.forceVideoRepaint()
             }
         }
     }
 
-    LaunchedEffect(isAnyFullscreen, fullscreenExtendedMode) {
-        if (isAnyFullscreen) {
-            webViewSlots[uiState.activeSlot]?.setFullscreenExtendedMode(fullscreenExtendedMode)
+    LaunchedEffect(isAnyFullscreen, fullscreenExtendedMode, isInPipMode) {
+        val effectiveExtended = isAnyFullscreen && !isInPipMode && fullscreenExtendedMode
+        webViewSlots[uiState.activeSlot]?.setFullscreenExtendedMode(effectiveExtended)
+        if (!isAnyFullscreen && !isInPipMode) {
+            webViewSlots[uiState.activeSlot]?.forceVideoRepaint()
         }
     }
 
@@ -594,9 +617,10 @@ fun MainScreen(
         uiState.isWatchPage,
         uiState.isVideoPlaying,
         uiState.isVerticalVideo,
-        uiState.minimizedSlot
+        uiState.minimizedSlot,
+        isInPipMode
     ) {
-        if (!autoFullscreenLandscape || uiState.minimizedSlot != null) return@LaunchedEffect
+        if (!autoFullscreenLandscape || uiState.minimizedSlot != null || isInPipMode) return@LaunchedEffect
 
         val currentWv = webViewSlots[uiState.activeSlot]
         if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
@@ -637,26 +661,55 @@ fun MainScreen(
         }
     }
 
-    BackHandler(enabled = true) {
+    fun performSmartBack(targetWv: YouTubeWebView?, exitAppAtRoot: Boolean) {
+        if (targetWv == null) {
+            if (exitAppAtRoot) {
+                if (uiState.minimizedSlot != null) dismissMinimizedPlayer()
+                else (context as? Activity)?.finish()
+            }
+            return
+        }
+        targetWv.tryDismissInPageOverlay { dismissed ->
+            if (dismissed) {
+                viewModel.setCanGoBack(targetWv.canGoBackSkippingBlank())
+                return@tryDismissInPageOverlay
+            }
+            viewModel.onMainFrameRecovered()
+            when {
+                targetWv.goBackSkippingBlank() -> {
+                    viewModel.setCanGoBack(targetWv.canGoBackSkippingBlank())
+                }
+                !targetWv.isAtRootHome() -> {
+                    targetWv.openYouTubeHome()
+                }
+                uiState.minimizedSlot != null -> {
+                    dismissMinimizedPlayer()
+                }
+                exitAppAtRoot -> {
+                    (context as? Activity)?.finish()
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = isMainScreenVisible) {
         val currentWv = webViewSlots[uiState.activeSlot]
         when {
             isAnyFullscreen -> {
                 viewModel.setUserManuallyExitedFullscreen(true)
+                viewModel.forceExitHtml5Fullscreen()
                 enteredFullscreenFromPortrait = false
                 autoEnteredViaLandscape = false
                 customViewCallback?.onCustomViewHidden()
                 fullscreenListener.onExitFullscreen()
                 currentWv?.exitPlayerFullscreen()
+                currentWv?.setFullscreenExtendedMode(false)
+                currentWv?.forceVideoRepaint()
             }
             uiState.showPlaybackOptionsSheet -> viewModel.setPlaybackOptionsSheetVisible(false)
             uiState.showShieldSheet -> viewModel.setShieldSheetVisible(false)
             uiState.isMiniPlayer -> currentWv?.closeMiniPlayer()
-            currentWv?.canGoBack() == true -> {
-                viewModel.onMainFrameRecovered()
-                currentWv.goBack()
-            }
-            uiState.minimizedSlot != null -> dismissMinimizedPlayer()
-            else -> (context as? Activity)?.finish()
+            else -> performSmartBack(currentWv, exitAppAtRoot = true)
         }
     }
 
@@ -670,7 +723,7 @@ fun MainScreen(
     ) {
         if (showTopChrome) {
             LuxuryTopBar(
-                canGoBack = uiState.canGoBack,
+                canGoBack = uiState.canGoBack || uiState.hasOpenOverlay,
                 isWatchPage = uiState.isWatchPage,
                 isShortsPage = uiState.isShortsPage,
                 isMinimized = uiState.minimizedSlot != null,
@@ -679,8 +732,7 @@ fun MainScreen(
                 playbackSpeed = playbackSpeed,
                 hasSleepTimer = playbackSnapshot.sleepTimerOption != SleepTimerOption.OFF,
                 onBackClick = {
-                    viewModel.onMainFrameRecovered()
-                    webViewSlots[uiState.activeSlot]?.goBack()
+                    performSmartBack(webViewSlots[uiState.activeSlot], exitAppAtRoot = false)
                 },
                 onHomeClick = {
                     viewModel.onMainFrameRecovered()

@@ -44,15 +44,14 @@ class YouTubeWebViewClient(
     @Volatile
     private var lastInjectedUrlKey: String = ""
 
+    @Volatile
+    var pendingClearHistoryOnCommit: Boolean = false
+
+    @Volatile
+    var pendingOpenSearchOnFinish: Boolean = false
+
     private val cachedScriptlet: String by lazy {
-        try {
-            context.assets.open("filters/youtube_shields_scriptlet.js").use {
-                it.bufferedReader(Charsets.UTF_8).readText()
-            }
-        } catch (e: Exception) {
-            Log.e(tag, "Failed to load shields scriptlet: ${e.message}")
-            ""
-        }
+        loadShieldScriptlet(context)
     }
 
     init {
@@ -208,12 +207,19 @@ class YouTubeWebViewClient(
         super.onPageStarted(view, url, favicon)
         hasMainFrameErrorThisLoad = false
         lastInjectedUrlKey = ""
-        updateCommittedOrigin(url)
+        if (url != null && !url.startsWith("about:")) {
+            updateCommittedOrigin(url)
+        }
     }
 
     override fun onPageCommitVisible(view: WebView?, url: String?) {
         super.onPageCommitVisible(view, url)
         if (view != null && url != null) {
+            if (url.startsWith("about:")) {
+                view.clearHistory()
+                pendingClearHistoryOnCommit = true
+                return
+            }
             updateCommittedOrigin(url)
             if (!hasMainFrameErrorThisLoad) {
                 onMainFrameRecoveredCallback?.invoke()
@@ -226,18 +232,31 @@ class YouTubeWebViewClient(
     override fun onPageFinished(view: WebView?, url: String?) {
         super.onPageFinished(view, url)
         if (view != null && url != null) {
+            if (url.startsWith("about:")) {
+                view.clearHistory()
+                pendingClearHistoryOnCommit = true
+                return
+            }
+            if (pendingClearHistoryOnCommit) {
+                pendingClearHistoryOnCommit = false
+                view.clearHistory()
+            }
             updateCommittedOrigin(url)
             if (!hasMainFrameErrorThisLoad) {
                 onMainFrameRecoveredCallback?.invoke()
             }
             injectShields(view, url)
             onPageFinishedCallback?.invoke(url)
+            if (pendingOpenSearchOnFinish) {
+                pendingOpenSearchOnFinish = false
+                (view as? YouTubeWebView)?.triggerInPageSearchAfterLoad()
+            }
         }
     }
 
     override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
         super.doUpdateVisitedHistory(view, url, isReload)
-        if (view != null && url != null) {
+        if (view != null && url != null && !url.startsWith("about:")) {
             updateCommittedOrigin(url)
             injectShields(view, url)
         }
@@ -295,25 +314,14 @@ class YouTubeWebViewClient(
     }
 
     private fun injectShields(view: WebView, url: String) {
+        if (url.startsWith("about:")) return
         try {
             val ytwv = view as? YouTubeWebView
-            val shieldsOn = engine.isEnabled
-            val cosmeticOn = engine.isCosmeticEnabled
-            val configJs = buildString {
-                append("window.__af_shields_enabled = ").append(shieldsOn).append(';')
-                append("window.__af_cosmetic_enabled = ").append(cosmeticOn).append(';')
-                if (ytwv != null) {
-                    append("window.__af_sponsorblock_enabled = ").append(ytwv.isSponsorBlockActive).append(';')
-                    append("window.__af_desktop_mode = ").append(ytwv.desktopModeActive).append(';')
-                    append("window.__af_current_theme = '").append(ytwv.effectiveThemeNameValue).append("';")
-                    append("window.__af_preferred_quality = '").append(ytwv.preferredQualityCode).append("';")
-                    append("window.__af_preferred_speed = ").append(ytwv.preferredPlaybackSpeed).append(';')
-                }
-            }
+            val configJs = buildConfigJs(engine, ytwv)
             view.evaluateJavascript(configJs, null)
 
             val domain = UrlPatternMatcher.extractDomainFromUrl(url)
-            if (shieldsOn && cosmeticOn) {
+            if (engine.isEnabled && engine.isCosmeticEnabled) {
                 val cosmeticJs = engine.cosmeticManager.generateInjectionJs(domain)
                 if (cosmeticJs.isNotEmpty()) {
                     view.evaluateJavascript(cosmeticJs, null)
@@ -336,5 +344,30 @@ class YouTubeWebViewClient(
 
     companion object {
         private val TRACKING_QUERY_PARAMS = setOf("si", "pp")
+
+        fun loadShieldScriptlet(context: Context): String {
+            return try {
+                context.assets.open("filters/youtube_shields_scriptlet.js").use {
+                    it.bufferedReader(Charsets.UTF_8).readText()
+                }
+            } catch (e: Exception) {
+                Log.e("AFShields", "Failed to load shields scriptlet: ${e.message}")
+                ""
+            }
+        }
+
+        fun buildConfigJs(engine: AdBlockEngine, ytwv: YouTubeWebView?): String {
+            return buildString {
+                append("window.__af_shields_enabled = ").append(engine.isEnabled).append(';')
+                append("window.__af_cosmetic_enabled = ").append(engine.isCosmeticEnabled).append(';')
+                if (ytwv != null) {
+                    append("window.__af_sponsorblock_enabled = ").append(ytwv.isSponsorBlockActive).append(';')
+                    append("window.__af_desktop_mode = ").append(ytwv.desktopModeActive).append(';')
+                    append("window.__af_current_theme = '").append(ytwv.effectiveThemeNameValue).append("';")
+                    append("window.__af_preferred_quality = '").append(ytwv.preferredQualityCode).append("';")
+                    append("window.__af_preferred_speed = ").append(ytwv.preferredPlaybackSpeed).append(';')
+                }
+            }
+        }
     }
 }

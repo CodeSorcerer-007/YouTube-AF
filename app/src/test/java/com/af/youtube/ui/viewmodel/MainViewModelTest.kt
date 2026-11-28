@@ -128,6 +128,30 @@ class MainViewModelTest {
         assertEquals(SleepTimerOption.MINUTES_30, playbackSessionManager.snapshotFlow.value.sleepTimerOption)
     }
 
+    @Test
+    fun overlayAndFullscreenReset_updateUiStateCleanly() {
+        viewModel.onLayoutStateChanged(
+            isMiniPlayer = false,
+            isFullscreen = true,
+            isPlaying = true,
+            isWatchPage = true,
+            isVertical = false,
+            isShortsPage = false,
+            controlsVisible = false,
+            hasOpenOverlay = true
+        )
+        assertTrue(viewModel.uiState.value.hasOpenOverlay)
+        assertTrue(viewModel.uiState.value.isHtml5Fullscreen)
+
+        viewModel.forceExitHtml5Fullscreen()
+        assertFalse(viewModel.uiState.value.isHtml5Fullscreen)
+
+        viewModel.setCanGoBack(true)
+        assertTrue(viewModel.uiState.value.canGoBack)
+        viewModel.setCanGoBack(false)
+        assertFalse(viewModel.uiState.value.canGoBack)
+    }
+
     private class FakeFilterListProvider : FilterListProvider {
         var updateCount = 0
         private val _statusFlow = MutableStateFlow<List<FilterListStatus>>(emptyList())

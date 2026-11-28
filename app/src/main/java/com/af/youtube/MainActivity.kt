@@ -241,6 +241,7 @@ class MainActivity : ComponentActivity(), PlaybackController {
                                     },
                                     onRequestEnterPip = { enterPipMode() },
                                     onWebViewAttached = { wv -> activeWebView = wv },
+                                    isMainScreenVisible = (currentScreen == ScreenState.MAIN),
                                     onNavigateToSettings = {
                                         settingsBackProgress = 0f
                                         currentScreen = ScreenState.SETTINGS
@@ -353,6 +354,7 @@ class MainActivity : ComponentActivity(), PlaybackController {
     override fun onResume() {
         super.onResume()
         isInPipModeState.value = isInPictureInPictureMode
+        activeWebView?.onHostResume(isInPictureInPictureMode)
     }
 
     override fun onStop() {
@@ -590,7 +592,16 @@ class MainActivity : ComponentActivity(), PlaybackController {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipModeState.value = isInPictureInPictureMode
-        activeWebView?.setPipMode(isInPictureInPictureMode)
+        activeWebView?.let { wv ->
+            wv.setPipMode(isInPictureInPictureMode)
+            if (!isInPictureInPictureMode) {
+                if (newConfig.orientation != Configuration.ORIENTATION_LANDSCAPE) {
+                    wv.exitPlayerFullscreen()
+                    wv.setFullscreenExtendedMode(false)
+                }
+                wv.forceVideoRepaint()
+            }
+        }
     }
 
     override fun executeCommand(command: PlaybackCommand) {

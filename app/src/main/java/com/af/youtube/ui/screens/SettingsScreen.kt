@@ -1,6 +1,7 @@
 package com.af.youtube.ui.screens
 
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -118,6 +119,7 @@ fun SettingsScreen(
     val haptic = LocalHapticFeedback.current
 
     if (showClearDialog) {
+        BackHandler(enabled = true) { showClearDialog = false }
         PrivacyClearDialog(
             onConfirm = { cookies, storage, cache ->
                 onClearPrivacyData(cookies, storage, cache)

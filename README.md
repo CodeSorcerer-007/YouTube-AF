@@ -8,8 +8,8 @@
 </p>
 
 <p>
-  <a href="https://github.com/CodeSorcerer-007/YouTube-AF/releases/tag/v2.0.0">
-    <img src="https://img.shields.io/badge/Release-v2.0.0-D6193B?style=flat-square&logo=android&logoColor=white" alt="Release v2.0.0" />
+  <a href="https://github.com/CodeSorcerer-007/YouTube-AF/releases/tag/v2.0.1">
+    <img src="https://img.shields.io/badge/Release-v2.0.1-D6193B?style=flat-square&logo=android&logoColor=white" alt="Release v2.0.1" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%E2%80%9315_(API_26%E2%80%9335)-141417?style=flat-square" alt="Android 8.0 to 15" />
   <img src="https://img.shields.io/badge/Signed_APK-2.1_MB-0B7A3B?style=flat-square" alt="Signed APK 2.1 MB" />
@@ -81,7 +81,7 @@ app/src/main/java/com/af/youtube/
 ### Filter Engine Pipeline
 
 - **Network Stage (`AdBlockEngine`)**: Evaluates WebView resource requests and Service Worker fetches before network dispatch using a reversed-domain `DomainTrie`, token-bucket rule indexing, boundary-safe `DomainMatcher`, exception rules (`@@`), `$badfilter` overrides, and `$removeparam` tracking query sanitization (`?si=`, `?pp=`).
-- **Bundled + Optional Sync (`FilterListManager`)**: Ships offline with `easylist_youtube.txt`, `easyprivacy_trackers.txt`, and `youtube_shields_scriptlet.js` (`1,008` bundled rules active out of the box), plus optional unmetered conditional `ETag` / `If-Modified-Since` updates via `FilterSyncWorker`.
+- **Bundled + Optional Sync (`FilterListManager`)**: Ships offline with `easylist_youtube.txt`, `easyprivacy_trackers.txt`, and `youtube_shields_scriptlet.js` (`1,010` bundled rules active out of the box), plus optional unmetered conditional `ETag` / `If-Modified-Since` updates via `FilterSyncWorker`.
 - **Cosmetic &amp; SponsorBlock Stage (`YouTubeWebView` + Scriptlet)**: Injects cosmetic CSS on `onPageStarted`, scrubs ad keys from player JSON/XHR/Fetch responses, fast-forwards ad breaks, cleans dynamic DOM promos via `MutationObserver`, and skips SponsorBlock segments when enabled.
 
 ### Technical Scope &amp; Limitations
@@ -93,11 +93,11 @@ app/src/main/java/com/af/youtube/
 
 ## Build &amp; Verification
 
-### Signed APK Verification (`v2.0.0`)
+### Signed APK Verification (`v2.0.1`)
 
-- **Application ID**: `com.af.youtube` (`versionCode` `2`, `minSdk` `26`, `targetSdk` `35`)
-- **Asset**: `AF-YouTube-v2.0.0.apk` (`2,126,757` bytes, R8 minification &amp; resource shrinking enabled)
-- **SHA-256**: `7A9D6981CAC6DCCF1D160EA7F97CB173EC7E428BBF068098C0CBC3502DC8A4B1`
+- **Application ID**: `com.af.youtube` (`versionCode` `3`, `minSdk` `26`, `targetSdk` `35`)
+- **Asset**: `AF-YouTube-v2.0.1.apk` (`2,131,557` bytes, R8 minification &amp; resource shrinking enabled)
+- **SHA-256**: `6D76B752EBEC95B84537D3D1EC881316F49AA37B8D70FA5661001035BA27E614`
 
 ### Local Signing Setup
 
@@ -126,8 +126,8 @@ Equivalent environment variables: `AF_RELEASE_STORE_FILE`, `AF_RELEASE_STORE_PAS
 .\gradlew.bat connectedDebugAndroidTest
 ```
 
-Latest verified suite results (`v2.0.0`):
-- **Unit Tests (`testDebugUnitTest`)**: `34` passed, `0` failed across 8 test classes.
+Latest verified suite results (`v2.0.1`):
+- **Unit Tests (`testDebugUnitTest`)**: `35` passed, `0` failed across 8 test classes.
 - **Android Lint (`lintDebug`)**: `0` errors.
 - **Instrumented UI &amp; Accessibility (`connectedDebugAndroidTest`)**: `5` passed, `0` failed on Pixel 3a XL.
 

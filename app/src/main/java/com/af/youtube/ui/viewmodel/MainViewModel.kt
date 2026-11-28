@@ -49,6 +49,7 @@ data class MainUiState(
     val showFullscreenPill: Boolean = false,
     val userManuallyExitedFullscreen: Boolean = false,
     val canGoBack: Boolean = false,
+    val hasOpenOverlay: Boolean = false,
     val bottomNavHeightDp: Float = 56f,
     val playerRect: Rect? = null
 )
@@ -163,7 +164,8 @@ class MainViewModel(
         isWatchPage: Boolean,
         isVertical: Boolean,
         isShortsPage: Boolean,
-        controlsVisible: Boolean
+        controlsVisible: Boolean,
+        hasOpenOverlay: Boolean = false
     ) {
         _uiState.update { current ->
             current.copy(
@@ -173,8 +175,15 @@ class MainViewModel(
                 isWatchPage = isWatchPage,
                 isVerticalVideo = isVertical,
                 isShortsPage = isShortsPage,
-                controlsVisible = controlsVisible
+                controlsVisible = controlsVisible,
+                hasOpenOverlay = hasOpenOverlay
             )
+        }
+    }
+
+    fun forceExitHtml5Fullscreen() {
+        _uiState.update { current ->
+            if (!current.isHtml5Fullscreen) current else current.copy(isHtml5Fullscreen = false)
         }
     }
 
