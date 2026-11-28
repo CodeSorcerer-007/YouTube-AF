@@ -146,4 +146,20 @@ class AdBlockEngineTest {
         assertTrue(removeJs.contains("__af_youtube_cosmetic_style__"))
         assertTrue(removeJs.contains("remove()"))
     }
+
+    @Test
+    fun testExplicitAdParamsOnWhitelistedHostAreBlocked() {
+        val rule = FilterListParser.parseLine("||googlevideo.com/videoplayback*adformat=*")!!
+        engine.addRule(rule)
+
+        // Standard videoplayback is allowed
+        val cleanVideo = "https://rr3---sn-4g5ednkk.googlevideo.com/videoplayback?expire=1710000000"
+        val resClean = engine.evaluate(cleanVideo, null, false)
+        assertFalse(resClean.isBlocked)
+
+        // Ad videoplayback with explicit adformat parameter is evaluated and blocked
+        val adVideo = "https://rr3---sn-4g5ednkk.googlevideo.com/videoplayback?expire=1710000000&adformat=1_2"
+        val resAd = engine.evaluate(adVideo, null, false)
+        assertTrue(resAd.isBlocked)
+    }
 }

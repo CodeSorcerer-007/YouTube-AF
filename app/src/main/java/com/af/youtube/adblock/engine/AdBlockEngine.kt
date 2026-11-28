@@ -286,8 +286,12 @@ class AdBlockEngine(
                 lower.contains("/get_midroll_info") ||
                 lower.contains("adformat=") ||
                 lower.contains("ad_format=") ||
+                lower.contains("ad_type=") ||
                 lower.contains("googleads") ||
-                lower.contains("doubleclick")
+                lower.contains("doubleclick") ||
+                lower.contains("googlesyndication") ||
+                lower.contains("googleadservices") ||
+                (lower.contains("/youtubei/v1/log_event") && (lower.contains("adformat") || lower.contains("ad_type")))
     }
 
     private fun categorizeBlockedUrl(url: String, host: String): BlockCategory {
