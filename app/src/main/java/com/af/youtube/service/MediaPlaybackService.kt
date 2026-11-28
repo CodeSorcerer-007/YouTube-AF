@@ -12,6 +12,8 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import com.af.youtube.MainActivity
+import com.af.youtube.playback.PlaybackCommand
+import com.af.youtube.playback.PlaybackManager
 import com.af.youtube.R
 
 class MediaPlaybackService : Service() {
@@ -53,18 +55,18 @@ class MediaPlaybackService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_PLAY -> {
-                MainActivity.activeInstance?.sendPlayCommand()
+                PlaybackManager.dispatchCommand(PlaybackCommand.Play)
                 lastIsPlaying = true
             }
             ACTION_PAUSE -> {
-                MainActivity.activeInstance?.sendPauseCommand()
+                PlaybackManager.dispatchCommand(PlaybackCommand.Pause)
                 lastIsPlaying = false
             }
             ACTION_NEXT -> {
-                MainActivity.activeInstance?.sendNextCommand()
+                PlaybackManager.dispatchCommand(PlaybackCommand.Next)
             }
             ACTION_PREV -> {
-                MainActivity.activeInstance?.sendPreviousCommand()
+                PlaybackManager.dispatchCommand(PlaybackCommand.Previous)
             }
         }
 
@@ -165,7 +167,7 @@ class MediaPlaybackService : Service() {
             .addAction(toggleAction)
             .addAction(nextAction)
 
-        val mediaSessionToken = MainActivity.activeInstance?.getMediaSessionToken()
+        val mediaSessionToken = PlaybackManager.getMediaSessionToken()
         val mediaStyle = Notification.MediaStyle()
             .setShowActionsInCompactView(0, 1, 2)
         if (mediaSessionToken != null) {

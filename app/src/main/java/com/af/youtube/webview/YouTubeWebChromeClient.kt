@@ -70,7 +70,7 @@ class YouTubeWebChromeClient(
         if (grantedList.isNotEmpty()) {
             request.grant(grantedList.toTypedArray())
         } else {
-            request.grant(requestedResources)
+            request.deny()
         }
     }
 
@@ -112,7 +112,7 @@ class YouTubeWebChromeClient(
     }
 
     override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
-        if (consoleMessage != null) {
+        if (com.af.youtube.BuildConfig.DEBUG && consoleMessage != null) {
             android.util.Log.d(
                 "AFConsole",
                 "[${consoleMessage.messageLevel()}] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})"

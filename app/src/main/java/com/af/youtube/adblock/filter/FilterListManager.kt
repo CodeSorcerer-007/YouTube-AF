@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileInputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class FilterListStatus(
@@ -18,13 +19,19 @@ data class FilterListStatus(
     val ruleCount: Int,
     val lastUpdated: Long,
     val isBundled: Boolean,
-    val isUpdating: Boolean = false
+    val isUpdating: Boolean = false,
+    val sha256Checksum: String? = null
 )
+
+interface FilterListProvider {
+    val statusFlow: StateFlow<List<FilterListStatus>>
+    suspend fun updateFiltersOnline(): Result<Int>
+}
 
 class FilterListManager(
     private val context: Context,
     private val engine: AdBlockEngine
-) {
+) : FilterListProvider {
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -33,7 +40,7 @@ class FilterListManager(
     private val filtersDir = File(context.filesDir, "filters").apply { mkdirs() }
 
     private val _statusFlow = MutableStateFlow<List<FilterListStatus>>(emptyList())
-    val statusFlow: StateFlow<List<FilterListStatus>> = _statusFlow.asStateFlow()
+    override val statusFlow: StateFlow<List<FilterListStatus>> = _statusFlow.asStateFlow()
 
     suspend fun loadAllFilters() = withContext(Dispatchers.IO) {
         engine.clearRules()
@@ -68,13 +75,15 @@ class FilterListManager(
         // 3. Optional Community Filter Extension (downloaded online without replacing bundled lists)
         val extraFile = File(filtersDir, COMMUNITY_EXTRA_FILE)
         if (extraFile.exists() && extraFile.length() > 0) {
+            val checksum = calculateSha256(extraFile)
             val extraCount = loadFileFilterList(extraFile)
             statuses.add(
                 FilterListStatus(
                     name = "EasyList Community Extension",
                     ruleCount = extraCount,
                     lastUpdated = extraFile.lastModified(),
-                    isBundled = false
+                    isBundled = false,
+                    sha256Checksum = checksum
                 )
             )
         }
@@ -102,7 +111,7 @@ class FilterListManager(
         return rules.size
     }
 
-    suspend fun updateFiltersOnline(): Result<Int> = withContext(Dispatchers.IO) {
+    override suspend fun updateFiltersOnline(): Result<Int> = withContext(Dispatchers.IO) {
         val current = _statusFlow.value.toMutableList()
         _statusFlow.value = current.map { it.copy(isUpdating = true) }
 
@@ -121,13 +130,16 @@ class FilterListManager(
                     if (body != null) {
                         val tempFile = File(filtersDir, "easylist_download.tmp")
                         tempFile.outputStream().use { out -> body.copyTo(out) }
-                        if (tempFile.length() > 1000) {
+
+                        // Verify integrity: non-empty, structural validity, and reasonable rule count
+                        if (tempFile.length() > 1000 && isValidFilterFile(tempFile)) {
                             val destFile = File(filtersDir, COMMUNITY_EXTRA_FILE)
                             if (destFile.exists()) destFile.delete()
                             tempFile.renameTo(destFile)
                             remoteSucceeded = true
                         } else {
                             tempFile.delete()
+                            errorCause = IllegalArgumentException("Downloaded filter file failed integrity validation")
                         }
                     }
                 } else {
@@ -147,7 +159,35 @@ class FilterListManager(
         }
     }
 
+    private fun isValidFilterFile(file: File): Boolean {
+        return try {
+            val rules = FileInputStream(file).use { stream ->
+                FilterListParser.parse(stream)
+            }
+            rules.size >= MIN_VALID_RULES
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun calculateSha256(file: File): String {
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(8192)
+                var bytesRead: Int
+                while (input.read(buffer).also { bytesRead = it } != -1) {
+                    digest.update(buffer, 0, bytesRead)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     companion object {
         private const val COMMUNITY_EXTRA_FILE = "easylist_community_extra.txt"
+        private const val MIN_VALID_RULES = 20
     }
 }

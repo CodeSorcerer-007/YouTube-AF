@@ -41,11 +41,16 @@ import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.af.youtube.data.AppPreferences
 import com.af.youtube.data.AppThemeMode
+import com.af.youtube.playback.PlaybackCommand
+import com.af.youtube.playback.PlaybackController
+import com.af.youtube.playback.PlaybackManager
 import com.af.youtube.service.MediaActionReceiver
 import com.af.youtube.service.MediaPlaybackService
 import com.af.youtube.ui.screens.MainScreen
 import com.af.youtube.ui.screens.SettingsScreen
 import com.af.youtube.ui.theme.AFYouTubeTheme
+import com.af.youtube.ui.viewmodel.MainViewModel
+import com.af.youtube.ui.viewmodel.MainViewModelFactory
 import com.af.youtube.webview.YouTubeWebView
 import kotlinx.coroutines.launch
 
@@ -59,7 +64,7 @@ data class IncomingUrlEvent(
     val nonce: Long = System.nanoTime()
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), PlaybackController {
 
     private val incomingUrlEventState = mutableStateOf<IncomingUrlEvent?>(null)
     private var isVideoPlaying = false
@@ -87,7 +92,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        activeInstance = this
+        PlaybackManager.registerController(this)
 
         // Android 12+ system splashscreen
         installSplashScreen()
@@ -140,6 +145,10 @@ class MainActivity : ComponentActivity() {
             val targetUrlEvent by incomingUrlEventState
             val isInPipMode by isInPipModeState
 
+            val mainViewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+                factory = MainViewModelFactory(filterManager, statsRepo)
+            )
+
             var currentScreen by remember { mutableStateOf(ScreenState.MAIN) }
             val coroutineScope = rememberCoroutineScope()
             var isUpdatingFilters by remember { mutableStateOf(false) }
@@ -156,6 +165,7 @@ class MainActivity : ComponentActivity() {
                                 filterManager = filterManager,
                                 statsRepository = statsRepo,
                                 userPreferences = userPrefs,
+                                viewModel = mainViewModel,
                                 themeMode = prefs.themeMode,
                                 isDarkAppearance = isDarkAppearance,
                                 videoQuality = prefs.videoQuality,
@@ -592,7 +602,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    fun getMediaSessionToken(): MediaSession.Token? = mediaSession?.sessionToken
+    override fun executeCommand(command: PlaybackCommand) {
+        when (command) {
+            PlaybackCommand.Play -> sendPlayCommand()
+            PlaybackCommand.Pause -> sendPauseCommand()
+            PlaybackCommand.TogglePlay -> sendTogglePlayCommand()
+            PlaybackCommand.Next -> sendNextCommand()
+            PlaybackCommand.Previous -> sendPreviousCommand()
+            is PlaybackCommand.SeekTo -> {
+                val sec = command.positionMs / 1000.0
+                activeWebView?.evaluateJavascript(
+                    "var v = document.querySelector('video'); if (v) v.currentTime = $sec;",
+                    null
+                )
+            }
+        }
+    }
+
+    override fun getMediaSessionToken(): MediaSession.Token? = mediaSession?.sessionToken
 
     fun sendPlayCommand() {
         activeWebView?.playPlaybackExplicitly()
@@ -623,7 +650,7 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    fun trimMemory(level: Int) {
+    override fun trimMemory(level: Int) {
         runOnUiThread {
             activeWebView?.trimMemory(level)
         }
@@ -631,9 +658,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (activeInstance == this) {
-            activeInstance = null
-        }
+        PlaybackManager.unregisterController(this)
         try {
             stopService(Intent(this, MediaPlaybackService::class.java))
         } catch (_: Exception) {}
@@ -652,7 +677,5 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private val YOUTUBE_URL_REGEX = Regex("""https?://(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)/\S+""")
-        var activeInstance: MainActivity? = null
-            private set
     }
 }

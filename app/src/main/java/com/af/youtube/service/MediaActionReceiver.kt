@@ -4,20 +4,20 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import com.af.youtube.MainActivity
+import com.af.youtube.playback.PlaybackCommand
+import com.af.youtube.playback.PlaybackManager
 
 class MediaActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         val action = intent?.action ?: return
         Log.d("AFMediaAction", "Broadcast action received: $action")
-        val mainActivity = MainActivity.activeInstance
 
         when (action) {
-            ACTION_PLAY -> mainActivity?.sendPlayCommand()
-            ACTION_PAUSE -> mainActivity?.sendPauseCommand()
-            ACTION_NEXT -> mainActivity?.sendNextCommand()
-            ACTION_PREV -> mainActivity?.sendPreviousCommand()
-            ACTION_TOGGLE_PLAY -> mainActivity?.sendTogglePlayCommand()
+            ACTION_PLAY -> PlaybackManager.dispatchCommand(PlaybackCommand.Play)
+            ACTION_PAUSE -> PlaybackManager.dispatchCommand(PlaybackCommand.Pause)
+            ACTION_NEXT -> PlaybackManager.dispatchCommand(PlaybackCommand.Next)
+            ACTION_PREV -> PlaybackManager.dispatchCommand(PlaybackCommand.Previous)
+            ACTION_TOGGLE_PLAY -> PlaybackManager.dispatchCommand(PlaybackCommand.TogglePlay)
         }
     }
 

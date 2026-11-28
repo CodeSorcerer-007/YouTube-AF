@@ -70,19 +70,23 @@ class AdBlockStatsRepository {
         )
 
         _recentBlockedFlow.update { current ->
-            val updated = ArrayList<BlockedRequest>(current.size + 1)
-            updated.add(item)
-            val maxHistory = 40
-            for (i in 0 until minOf(current.size, maxHistory - 1)) {
-                updated.add(current[i])
+            buildList(minOf(current.size + 1, MAX_RECENT_HISTORY)) {
+                add(item)
+                val limit = minOf(current.size, MAX_RECENT_HISTORY - 1)
+                for (i in 0 until limit) {
+                    add(current[i])
+                }
             }
-            updated
         }
     }
 
     fun recordSponsorSkipped(category: String, durationSec: Float) {
         val total = _totalSponsorsSkipped.incrementAndGet()
         _sponsorsSkippedFlow.value = total
+    }
+
+    companion object {
+        private const val MAX_RECENT_HISTORY = 40
     }
 
     fun clearStats() {

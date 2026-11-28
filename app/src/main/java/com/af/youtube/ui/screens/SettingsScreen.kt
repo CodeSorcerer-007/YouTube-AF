@@ -384,7 +384,7 @@ fun SettingsScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
-                VideoQualityPreference.values().forEach { pref ->
+                VideoQualityPreference.entries.forEach { pref ->
                     ThemeOptionRow(
                         title = pref.displayName,
                         selected = videoQuality == pref,

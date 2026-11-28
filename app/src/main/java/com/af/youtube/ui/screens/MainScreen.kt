@@ -96,6 +96,8 @@ import com.af.youtube.ui.components.SubtleShieldPill
 import com.af.youtube.ui.components.computeMiniplayerAlpha
 import com.af.youtube.ui.theme.AccentCrimson
 import com.af.youtube.ui.theme.ShieldEmerald
+import com.af.youtube.ui.viewmodel.MainViewModel
+import com.af.youtube.ui.viewmodel.MainViewModelFactory
 import com.af.youtube.webview.FullscreenListener
 import com.af.youtube.webview.LayoutStateListener
 import com.af.youtube.webview.MediaSessionListener
@@ -112,6 +114,9 @@ fun MainScreen(
     filterManager: FilterListManager,
     statsRepository: AdBlockStatsRepository,
     userPreferences: UserPreferencesRepository,
+    viewModel: MainViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = MainViewModelFactory(filterManager, statsRepository)
+    ),
     themeMode: AppThemeMode = AppThemeMode.OLED_DARK,
     isDarkAppearance: Boolean = true,
     videoQuality: VideoQualityPreference = VideoQualityPreference.HIGHRES,
@@ -136,10 +141,10 @@ fun MainScreen(
 
     val isShieldEnabled by engine.isEnabledFlow.collectAsState()
     val isCosmeticEnabled by engine.isCosmeticEnabledFlow.collectAsState()
-    val adsBlockedCount by statsRepository.adsBlockedFlow.collectAsState()
-    val trackersBlockedCount by statsRepository.trackersBlockedFlow.collectAsState()
-    val sponsorsSkippedCount by statsRepository.sponsorsSkippedFlow.collectAsState()
-    val filterListStatuses by filterManager.statusFlow.collectAsState()
+    val adsBlockedCount by viewModel.adsBlockedCount.collectAsState()
+    val trackersBlockedCount by viewModel.trackersBlockedCount.collectAsState()
+    val sponsorsSkippedCount by viewModel.sponsorsSkippedCount.collectAsState()
+    val filterListStatuses by viewModel.filterListStatuses.collectAsState()
 
     var isUpdatingFilters by remember { mutableStateOf(false) }
     var showShieldSheet by remember { mutableStateOf(false) }
@@ -209,6 +214,7 @@ fun MainScreen(
         webViewSlots[mSlot]?.parkAndSilence()
         minimizedSlot = null
         miniIsPlaying = false
+        viewModel.dismissMinimizedPlayer()
         coroutineScope.launch {
             miniOffsetX.snapTo(0f)
             miniOffsetY.snapTo(0f)
@@ -258,6 +264,7 @@ fun MainScreen(
         object : PageLoadListener {
             override fun onProgressChanged(progress: Int) {
                 webProgress = progress
+                viewModel.onWebProgressChanged(progress)
                 if (progress >= 40) {
                     isInitialLoading = false
                 }
@@ -284,6 +291,14 @@ fun MainScreen(
                 if ((isWatchPageState || isShortsPageState) && minimizedSlotLatest.value != null) {
                     dismissMinimizedPlayer()
                 }
+                viewModel.onLayoutStateChanged(
+                    isMiniPlayer = isMiniPlayerState,
+                    isFullscreen = isFullscreenState,
+                    isPlaying = isPlayingState,
+                    isWatchPage = isWatchPageState,
+                    isVertical = isVerticalVideoState,
+                    isShortsPage = isShortsPageState
+                )
                 if (isFullscreenState && !isHtml5FsLatest.value && customViewLatest.value == null && !autoLandscapeLatest.value) {
                     val currentOrient = context.resources.configuration.orientation
                     enteredFullscreenFromPortrait = (currentOrient == Configuration.ORIENTATION_PORTRAIT)
@@ -328,6 +343,7 @@ fun MainScreen(
                 miniIsPlaying = isPlaying
                 miniPositionMs = positionMs
                 miniDurationMs = durationMs
+                viewModel.onMiniplayerStateUpdated(title, author, isPlaying, positionMs, durationMs)
                 onMediaStateChanged(title, author, isPlaying, positionMs, durationMs)
             }
         }
@@ -409,16 +425,18 @@ fun MainScreen(
                     lastBrowseUrlBySlot[slotIndex] = updatedUrl
                 }
             },
-            onMainFrameErrorListener = { _, description, failingUrl ->
+            onMainFrameErrorListener = { errorCode, description, failingUrl ->
                 if (slotIndex == activeSlotLatest.value) {
                     failingErrorUrl = failingUrl
                     webErrorDescription = description.ifBlank { "Network error while loading page" }
+                    viewModel.onMainFrameError(errorCode, description, failingUrl)
                 }
             },
             onMainFrameRecoveredListener = {
                 if (slotIndex == activeSlotLatest.value) {
                     webErrorDescription = null
                     failingErrorUrl = null
+                    viewModel.onMainFrameRecovered()
                 }
             }
         ).apply {
@@ -463,6 +481,7 @@ fun MainScreen(
         isShortsPage = false
         isMiniPlayer = false
         webErrorDescription = null
+        viewModel.minimizeVideo(currentSlot, nextBrowseSlot)
         coroutineScope.launch {
             miniOffsetX.snapTo(0f)
             miniOffsetY.snapTo(with(density) { 28.dp.toPx() })
@@ -486,6 +505,7 @@ fun MainScreen(
         isShortsPage = false
         isVideoPlaying = miniIsPlaying
         webErrorDescription = null
+        viewModel.expandVideo()
         coroutineScope.launch {
             miniOffsetX.snapTo(0f)
             miniOffsetY.snapTo(0f)

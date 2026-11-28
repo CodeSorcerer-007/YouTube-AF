@@ -6,6 +6,7 @@ import com.af.youtube.adblock.engine.AdBlockEngine
 import com.af.youtube.adblock.filter.FilterListManager
 import com.af.youtube.adblock.stats.AdBlockStatsRepository
 import com.af.youtube.data.UserPreferencesRepository
+import com.af.youtube.playback.PlaybackManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,14 +54,14 @@ class AFYouTubeApp : Application() {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         ) {
-            MainActivity.activeInstance?.trimMemory(level)
+            PlaybackManager.trimMemory(level)
         }
     }
 
     @Suppress("DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
-        MainActivity.activeInstance?.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        PlaybackManager.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
     }
 
     companion object {
