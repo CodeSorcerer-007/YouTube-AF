@@ -2,33 +2,37 @@ package com.af.youtube.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Layered OLED & Elevated Dark Surfaces
+// Pure OLED & neutral carbon surfaces
 val OledBlack = Color(0xFF000000)
-val DarkBackground = Color(0xFF0A0C12)
-val DarkSurface = Color(0xFF11141E)
-val DarkSurfaceVariant = Color(0xFF161A26)
-val DarkElevatedCard = Color(0xFF1C2130)
-val DarkBorder = Color(0xFF262C3D)
+val DarkBackground = Color(0xFF0E0E10)
+val DarkSurface = Color(0xFF141417)
+val DarkSurfaceVariant = Color(0xFF1C1C20)
+val DarkElevatedCard = Color(0xFF232328)
+val DarkBorder = Color(0xFF2C2C32)
 
-// Balanced Accents
-val AccentCrimson = Color(0xFFFF2A4D)
-val AccentCrimsonDark = Color(0xFFD6183A)
-val ShieldEmerald = Color(0xFF00E676)
-val ShieldEmeraldDeep = Color(0xFF00C853)
-val ShieldEmeraldGlow = Color(0x2E00E676)
-val TrackerIndigo = Color(0xFF8B6BFF)
-val SponsorAmber = Color(0xFFFFB300)
-
-// Text Hierarchy (Avoid harsh glare on OLED/Dark)
-val TextPrimaryDark = Color(0xFFF1F4F9)
-val TextSecondaryDark = Color(0xFF9AA3B5)
-val TextTertiaryDark = Color(0xFF666F82)
-
-// Crisp Light Mode Palette
-val LightBackground = Color(0xFFF5F7FB)
+// Porcelain light surfaces
+val LightBackground = Color(0xFFF5F5F7)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFFFFFFF)
-val LightBorder = Color(0xFFE1E6F0)
-val TextPrimaryLight = Color(0xFF11141C)
-val TextSecondaryLight = Color(0xFF566074)
-val TextTertiaryLight = Color(0xFF8892A6)
+val LightSurfaceVariant = Color(0xFFEFEFF4)
+val LightBorder = Color(0xFFE0E0E6)
+
+// Brand and semantic accents with WCAG AA parity in both polarities
+val AccentCrimson = Color(0xFFFF3B5C)
+val AccentCrimsonDark = Color(0xFFD6193B)
+val AccentCrimsonAccessibleLight = Color(0xFFC40E32) // >= 5.6:1 on white
+
+val ShieldEmerald = Color(0xFF30D158)
+val ShieldEmeraldAccessibleLight = Color(0xFF0B7A3B) // >= 5.3:1 on white
+
+val TrackerInfoDark = Color(0xFF64D2FF)
+val TrackerInfoLight = Color(0xFF0A5EB0) // >= 6.4:1 on white
+
+val SponsorAmberDark = Color(0xFFFFD60A)
+val SponsorAmberLight = Color(0xFF8A5000) // >= 6.1:1 on white
+
+// High-legibility text hierarchy
+val TextPrimaryDark = Color(0xFFF5F5F7)
+val TextSecondaryDark = Color(0xFFA0A0A6)
+
+val TextPrimaryLight = Color(0xFF111113)
+val TextSecondaryLight = Color(0xFF58585E)

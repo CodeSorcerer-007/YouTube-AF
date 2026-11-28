@@ -1,7 +1,6 @@
 package com.af.youtube.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -28,10 +28,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.af.youtube.ui.theme.AccentCrimson
+import com.af.youtube.R
+import com.af.youtube.ui.theme.LocalAFSemanticColors
 
 @Composable
 fun PrivacyClearDialog(
@@ -41,6 +45,7 @@ fun PrivacyClearDialog(
     var clearCookies by remember { mutableStateOf(false) }
     var clearStorage by remember { mutableStateOf(true) }
     var clearCache by remember { mutableStateOf(true) }
+    val semanticColors = LocalAFSemanticColors.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -48,44 +53,43 @@ fun PrivacyClearDialog(
         shape = RoundedCornerShape(22.dp),
         title = {
             Text(
-                text = "Clear Browsing Data",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+                text = stringResource(R.string.privacy_clear_title),
+                style = MaterialTheme.typography.titleLarge
             )
         },
         text = {
             Column {
                 Text(
-                    text = "Select WebView data to erase locally from this device:",
+                    text = stringResource(R.string.privacy_clear_message),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(14.dp))
 
                 PrivacyOptionTile(
-                    title = "Cached Images & Files",
-                    subtitle = "Frees space and reloads fresh scripts next visit",
+                    title = stringResource(R.string.privacy_clear_cache_title),
+                    subtitle = stringResource(R.string.privacy_clear_cache_subtitle),
                     checked = clearCache,
-                    onToggle = { clearCache = !clearCache }
+                    onCheckedChange = { clearCache = it }
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
 
                 PrivacyOptionTile(
-                    title = "Site Storage & WebSQL",
-                    subtitle = "Clears offline client data and player state",
+                    title = stringResource(R.string.privacy_clear_storage_title),
+                    subtitle = stringResource(R.string.privacy_clear_storage_subtitle),
                     checked = clearStorage,
-                    onToggle = { clearStorage = !clearStorage }
+                    onCheckedChange = { clearStorage = it }
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
 
                 PrivacyOptionTile(
-                    title = "Cookies & Account Session",
-                    subtitle = "Warning: signs you out of your YouTube account",
+                    title = stringResource(R.string.privacy_clear_cookies_title),
+                    subtitle = stringResource(R.string.privacy_clear_cookies_subtitle),
                     isWarning = true,
                     checked = clearCookies,
-                    onToggle = { clearCookies = !clearCookies }
+                    onCheckedChange = { clearCookies = it }
                 )
             }
         },
@@ -95,17 +99,20 @@ fun PrivacyClearDialog(
                 enabled = clearCache || clearStorage || clearCookies,
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AccentCrimson,
+                    containerColor = semanticColors.crimson,
                     contentColor = Color.White
                 )
             ) {
-                Text(text = "Clear Data", fontWeight = FontWeight.Bold)
+                Text(
+                    text = stringResource(R.string.privacy_clear_confirm),
+                    fontWeight = FontWeight.Bold
+                )
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(
-                    text = "Cancel",
+                    text = stringResource(R.string.action_cancel),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Medium
                 )
@@ -120,53 +127,61 @@ private fun PrivacyOptionTile(
     subtitle: String,
     checked: Boolean,
     isWarning: Boolean = false,
-    onToggle: () -> Unit
+    onCheckedChange: (Boolean) -> Unit
 ) {
+    val semanticColors = LocalAFSemanticColors.current
+    val haptic = LocalHapticFeedback.current
     val tileShape = RoundedCornerShape(12.dp)
     val borderColor = if (checked) {
-        AccentCrimson.copy(alpha = 0.45f)
+        semanticColors.crimson.copy(alpha = 0.45f)
     } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+        semanticColors.hairline
     }
     val bgColor = if (checked) {
-        AccentCrimson.copy(alpha = 0.08f)
+        semanticColors.crimson.copy(alpha = 0.08f)
     } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        MaterialTheme.colorScheme.surfaceVariant
     }
 
     Surface(
         shape = tileShape,
         color = bgColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(0.8.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
             .clip(tileShape)
-            .clickable(onClick = onToggle)
+            .toggleable(
+                value = checked,
+                role = Role.Checkbox,
+                onValueChange = { next ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(next)
+                }
+            )
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Checkbox(
                 checked = checked,
-                onCheckedChange = { onToggle() },
+                onCheckedChange = null,
                 colors = CheckboxDefaults.colors(
-                    checkedColor = AccentCrimson,
+                    checkedColor = semanticColors.crimson,
                     checkmarkColor = Color.White
                 )
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Column {
                 Text(
                     text = title,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = subtitle,
-                    fontSize = 11.5.sp,
-                    color = if (isWarning) AccentCrimson.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isWarning) semanticColors.crimson else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

@@ -7,6 +7,7 @@ data class BlockedRequest(
     val resourceType: ResourceType,
     val matchedRule: String,
     val category: BlockCategory,
+    val hitCount: Int = 1,
     val timestamp: Long = System.currentTimeMillis()
 )
 

@@ -3,6 +3,7 @@ package com.af.youtube.webview
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -17,6 +18,7 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.af.youtube.BuildConfig
 import com.af.youtube.adblock.engine.AdBlockEngine
@@ -25,8 +27,11 @@ import com.af.youtube.adblock.model.BlockCategory
 import com.af.youtube.adblock.model.ResourceType
 import com.af.youtube.adblock.stats.AdBlockStatsRepository
 import com.af.youtube.data.AppThemeMode
+import org.json.JSONObject
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 interface LayoutStateListener {
     fun onLayoutStateChanged(
@@ -35,23 +40,27 @@ interface LayoutStateListener {
         isPlaying: Boolean,
         isWatchPage: Boolean,
         isVerticalVideo: Boolean,
-        isShortsPage: Boolean
+        isShortsPage: Boolean,
+        controlsVisible: Boolean
     )
 }
 
 interface MediaSessionListener {
     fun onMediaStateChanged(
+        videoId: String,
         title: String,
         author: String,
+        videoUrl: String,
         isPlaying: Boolean,
         positionMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        playbackSpeed: Float
     )
 
     fun onMediaInactive() {}
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
 class YouTubeWebView(
     context: Context,
     private val engine: AdBlockEngine,
@@ -63,6 +72,7 @@ class YouTubeWebView(
     initialIsDarkAppearance: Boolean = true,
     initialSponsorBlockEnabled: Boolean = true,
     initialQualityCode: String = "highres",
+    initialPlaybackSpeed: Float = 1.0f,
     var layoutStateListener: LayoutStateListener? = null,
     var mediaSessionListener: MediaSessionListener? = null,
     var onFullscreenModeToggleListener: ((Boolean) -> Unit)? = null,
@@ -70,19 +80,20 @@ class YouTubeWebView(
     var onManualFullscreenExitListener: (() -> Unit)? = null,
     var onMinimizeDragUpdateListener: ((Float) -> Unit)? = null,
     var onMinimizeDragEndListener: ((Boolean) -> Unit)? = null,
+    var onPlayerRectChangedListener: ((Rect?) -> Unit)? = null,
+    var onBottomNavHeightChangedListener: ((Float) -> Unit)? = null,
     var onUrlChangedListener: ((String) -> Unit)? = null,
     var onMainFrameErrorListener: ((errorCode: Int, description: String, failingUrl: String) -> Unit)? = null,
     var onMainFrameRecoveredListener: (() -> Unit)? = null
 ) : WebView(context) {
 
-    // Clean standard Chrome Mobile User Agent string without the WebView 'Version/4.0' or 'wv' token,
-    // allowing Google Sign-in to function without triggering Google's embedded WebView security block.
+    // Strip embedded-WebView markers so Google Account sign-in works natively
     val customMobileUserAgent: String by lazy {
         try {
             val defaultUa = WebSettings.getDefaultUserAgent(context)
             defaultUa.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+ "), "")
-        } catch (e: Exception) {
-            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        } catch (_: Exception) {
+            "Mozilla/5.0 (Linux; Android 13; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         }
     }
 
@@ -104,13 +115,23 @@ class YouTubeWebView(
         private set
 
     @Volatile
+    var preferredPlaybackSpeed: Float = initialPlaybackSpeed.coerceIn(0.25f, 3.0f)
+        private set
+
+    @Volatile
     private var effectiveThemeName: String = resolveJsThemeName(initialThemeMode, initialIsDarkAppearance)
+
+    val effectiveThemeNameValue: String
+        get() = effectiveThemeName
 
     @Volatile
     private var lastIsLightPolarity: Boolean = !initialIsDarkAppearance
 
     @Volatile
     private var isDesktopModeActive: Boolean = initialDesktopMode
+
+    val desktopModeActive: Boolean
+        get() = isDesktopModeActive
 
     @Volatile
     private var isFullscreenExtendedActive: Boolean = false
@@ -141,7 +162,7 @@ class YouTubeWebView(
     init {
         configureSecureSettings(initialDesktopMode, initialIsDarkAppearance)
         setupClients()
-        setupJavascriptBridge()
+        setupMessagingBridge()
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -170,8 +191,7 @@ class YouTubeWebView(
                 } else {
                     270f * density
                 }
-                // Ignore system status-bar pull-down area and touches below the player container
-                val inPlayerBox = ev.y >= (topPx.coerceAtLeast(24f * density)) && ev.y <= bottomPx
+                val inPlayerBox = ev.y >= (topPx.coerceAtLeast(16f * density)) && ev.y <= bottomPx
                 if (ev.pointerCount == 1 && inPlayerBox) {
                     swipeDownStartX = ev.x
                     swipeDownStartY = ev.y
@@ -195,7 +215,7 @@ class YouTubeWebView(
                     when {
                         dy < -touchSlop -> minimizeGestureRejected = true
                         abs(dx) > touchSlop && abs(dx) >= abs(dy) -> minimizeGestureRejected = true
-                        dy > touchSlop * 1.6f && dy > abs(dx) * 1.45f -> {
+                        dy > touchSlop * 1.5f && dy > abs(dx) * 1.4f -> {
                             isDraggingToMinimize = true
                             val cancelEvent = MotionEvent.obtain(ev).apply {
                                 action = MotionEvent.ACTION_CANCEL
@@ -238,7 +258,6 @@ class YouTubeWebView(
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
-        // Keep Chromium WebView media pipeline alive during screen-off / background audio playback
         if (visibility != View.VISIBLE && keepBackgroundAudioAlive) {
             super.onWindowVisibilityChanged(View.VISIBLE)
             return
@@ -255,8 +274,13 @@ class YouTubeWebView(
         }
     }
 
+    private fun buildThemeCookie(isLight: Boolean): String {
+        val tz = Uri.encode(TimeZone.getDefault().id)
+        val f6 = if (isLight) "80000" else "400"
+        return "PREF=f6=$f6&tz=$tz; path=/; domain=.youtube.com"
+    }
+
     private fun configureSecureSettings(desktopMode: Boolean, isDarkAppearance: Boolean) {
-        // Enable Chrome DevTools remote debugging ONLY in debug builds
         setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
 
         val s = settings
@@ -264,33 +288,23 @@ class YouTubeWebView(
         s.domStorageEnabled = true
         s.mediaPlaybackRequiresUserGesture = false
 
-        // User Agent & desktop zoom configuration
         s.userAgentString = if (desktopMode) customDesktopUserAgent else customMobileUserAgent
         s.setSupportZoom(true)
         s.builtInZoomControls = desktopMode
         s.displayZoomControls = false
         setInitialScale(0)
 
-        // Security restrictions
         s.allowFileAccess = false
         s.allowContentAccess = false
         s.setGeolocationEnabled(false)
 
-        // Viewport and responsive layout
         s.useWideViewPort = true
         s.loadWithOverviewMode = true
+        s.cacheMode = WebSettings.LOAD_DEFAULT
 
         applyWebViewDarkening(isDarkAppearance)
 
-        // Cache configuration
-        s.cacheMode = WebSettings.LOAD_DEFAULT
-
-        // Cookie management - Pre-set matching light/dark theme cookie for YouTube
-        val prefCookie = if (isDarkAppearance) {
-            "PREF=f6=400&tz=UTC; path=/; domain=.youtube.com"
-        } else {
-            "PREF=f6=80000&tz=UTC; path=/; domain=.youtube.com"
-        }
+        val prefCookie = buildThemeCookie(!isDarkAppearance)
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(this, true)
@@ -299,7 +313,7 @@ class YouTubeWebView(
             cookieManager.setCookie("https://www.youtube.com", prefCookie)
             cookieManager.flush()
         } catch (e: Exception) {
-            Log.w("AFShields", "Could not set theme cookies: ${e.message}")
+            Log.w("AFShields", "Theme cookie write error: ${e.message}")
         }
 
         setBackgroundColor(if (isDarkAppearance) Color.BLACK else Color.WHITE)
@@ -318,23 +332,15 @@ class YouTubeWebView(
         val client = YouTubeWebViewClient(
             context = context,
             engine = engine,
-            onPageFinishedCallback = { _ ->
-                pageLoadListener?.onProgressChanged(100)
-            },
+            onPageFinishedCallback = { pageLoadListener?.onProgressChanged(100) },
             onUrlUpdatedCallback = { updatedUrl ->
-                post {
-                    onUrlChangedListener?.invoke(updatedUrl)
-                }
+                post { onUrlChangedListener?.invoke(updatedUrl) }
             },
             onMainFrameErrorCallback = { errorCode, description, failingUrl ->
-                post {
-                    onMainFrameErrorListener?.invoke(errorCode, description, failingUrl)
-                }
+                post { onMainFrameErrorListener?.invoke(errorCode, description, failingUrl) }
             },
             onMainFrameRecoveredCallback = {
-                post {
-                    onMainFrameRecoveredListener?.invoke()
-                }
+                post { onMainFrameRecoveredListener?.invoke() }
             }
         )
         customWebViewClient = client
@@ -346,8 +352,7 @@ class YouTubeWebView(
         )
     }
 
-    private fun isTrustedYouTubeOrigin(): Boolean {
-        val raw = customWebViewClient?.lastCommittedUrl.orEmpty()
+    private fun isTrustedOriginUri(raw: String): Boolean {
         if (raw.isEmpty()) return false
         val host = Uri.parse(raw).host?.lowercase(Locale.ROOT) ?: return false
         return host == "youtube.com" ||
@@ -357,143 +362,138 @@ class YouTubeWebView(
             host == "youtu.be"
     }
 
-    private fun setupJavascriptBridge() {
-        addJavascriptInterface(
-            object {
-                @JavascriptInterface
-                fun onAdBlocked(reason: String, domain: String) {
-                    if (!isTrustedYouTubeOrigin()) return
-                    Log.d("AFShields", "[JS BLOCKED] $reason on $domain")
+    private fun setupMessagingBridge() {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(
+                this,
+                "afBridge",
+                setOf(
+                    "https://youtube.com",
+                    "https://*.youtube.com",
+                    "https://youtube-nocookie.com",
+                    "https://*.youtube-nocookie.com"
+                )
+            ) { _, message, sourceOrigin, isMainFrame, _ ->
+                if (!isMainFrame || !isTrustedOriginUri(sourceOrigin.toString())) return@addWebMessageListener
+                val raw = message.data ?: return@addWebMessageListener
+                handleBridgePayload(raw)
+            }
+        } else {
+            addJavascriptInterface(
+                object {
+                    @JavascriptInterface
+                    fun postMessage(rawJson: String) {
+                        if (!isTrustedOriginUri(customWebViewClient?.lastCommittedUrl.orEmpty())) return
+                        handleBridgePayload(rawJson)
+                    }
+                },
+                "afBridge"
+            )
+        }
+    }
+
+    private fun handleBridgePayload(rawJson: String) {
+        val json = runCatching { JSONObject(rawJson) }.getOrNull() ?: return
+        when (json.optString("type")) {
+            "ad_blocked" -> {
+                val reason = json.optString("reason")
+                val domain = json.optString("domain").ifBlank { "m.youtube.com" }
+                val catName = json.optString("category", BlockCategory.ADVERTISEMENT.name)
+                val category = runCatching { BlockCategory.valueOf(catName) }
+                    .getOrDefault(BlockCategory.ADVERTISEMENT)
+                if (reason.isNotBlank()) {
                     statsRepository.recordBlockedRequest(
                         url = reason,
-                        domain = domain.ifEmpty { "m.youtube.com" },
+                        domain = domain,
                         resourceType = ResourceType.OTHER,
                         rule = "Scriptlet:$reason",
-                        category = BlockCategory.ADVERTISEMENT
+                        category = category
                     )
                 }
+            }
+            "player_bounds" -> {
+                val left = json.optDouble("left", 0.0).toFloat()
+                val top = json.optDouble("top", 0.0).toFloat()
+                val right = json.optDouble("right", 0.0).toFloat()
+                val bottom = json.optDouble("bottom", 0.0).toFloat()
+                playerTopCssPx = top.coerceAtLeast(0f)
+                playerBottomCssPx = bottom.coerceAtLeast(0f)
 
-                @JavascriptInterface
-                fun onPlayerBoundsChanged(topCss: Float, bottomCss: Float) {
-                    playerTopCssPx = topCss.coerceAtLeast(0f)
-                    playerBottomCssPx = bottomCss.coerceAtLeast(0f)
+                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                val rect = if (right - left > 40f && bottom - top > 40f) {
+                    val loc = IntArray(2)
+                    getLocationOnScreen(loc)
+                    Rect(
+                        loc[0] + (left * density).roundToInt(),
+                        loc[1] + (top * density).roundToInt(),
+                        loc[0] + (right * density).roundToInt(),
+                        loc[1] + (bottom * density).roundToInt()
+                    )
+                } else {
+                    null
                 }
-
-                @JavascriptInterface
-                fun onLayoutStateChanged(
-                    isMiniPlayer: Boolean,
-                    isFullscreen: Boolean,
-                    isPlaying: Boolean,
-                    isWatchPage: Boolean,
-                    isVertical: Boolean,
-                    isShortsPage: Boolean
-                ) {
-                    if (!isTrustedYouTubeOrigin()) return
-                    post {
-                        layoutStateListener?.onLayoutStateChanged(
-                            isMiniPlayer = isMiniPlayer,
-                            isFullscreen = isFullscreen,
-                            isPlaying = isPlaying,
-                            isWatchPage = isWatchPage,
-                            isVerticalVideo = isVertical,
-                            isShortsPage = isShortsPage
-                        )
-                    }
+                post { onPlayerRectChangedListener?.invoke(rect) }
+            }
+            "bottom_nav_height" -> {
+                val heightCss = json.optDouble("height", 0.0).toFloat().coerceIn(0f, 120f)
+                post { onBottomNavHeightChangedListener?.invoke(heightCss) }
+            }
+            "layout_state" -> {
+                post {
+                    layoutStateListener?.onLayoutStateChanged(
+                        isMiniPlayer = json.optBoolean("isMiniPlayer", false),
+                        isFullscreen = json.optBoolean("isFullscreen", false),
+                        isPlaying = json.optBoolean("isPlaying", false),
+                        isWatchPage = json.optBoolean("isWatchPage", false),
+                        isVerticalVideo = json.optBoolean("isVertical", false),
+                        isShortsPage = json.optBoolean("isShortsPage", false),
+                        controlsVisible = json.optBoolean("controlsVisible", false)
+                    )
                 }
-
-                @JavascriptInterface
-                fun onMediaStateChanged(
-                    title: String,
-                    author: String,
-                    isPlaying: Boolean,
-                    positionSec: Double,
-                    durationSec: Double
-                ) {
-                    if (!isTrustedYouTubeOrigin()) return
-                    post {
-                        mediaSessionListener?.onMediaStateChanged(
-                            title = title,
-                            author = author,
-                            isPlaying = isPlaying,
-                            positionMs = (positionSec * 1000).toLong(),
-                            durationMs = (durationSec * 1000).toLong()
-                        )
-                    }
+            }
+            "media_state" -> {
+                post {
+                    mediaSessionListener?.onMediaStateChanged(
+                        videoId = json.optString("videoId"),
+                        title = json.optString("title"),
+                        author = json.optString("author"),
+                        videoUrl = json.optString("videoUrl"),
+                        isPlaying = json.optBoolean("isPlaying", false),
+                        positionMs = (json.optDouble("positionSec", 0.0) * 1000.0).toLong(),
+                        durationMs = (json.optDouble("durationSec", 0.0) * 1000.0).toLong(),
+                        playbackSpeed = json.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.25f, 3.0f)
+                    )
                 }
-
-                @JavascriptInterface
-                fun onMediaInactive() {
-                    post {
-                        mediaSessionListener?.onMediaInactive()
-                    }
+            }
+            "media_inactive" -> {
+                post { mediaSessionListener?.onMediaInactive() }
+            }
+            "fullscreen_mode" -> {
+                val extended = json.optBoolean("isExtended", false)
+                post {
+                    isFullscreenExtendedActive = extended
+                    onFullscreenModeToggleListener?.invoke(extended)
+                    performHaptic(HapticKind.TICK)
                 }
-
-                @JavascriptInterface
-                fun onFullscreenModeChanged(isExtended: Boolean) {
-                    if (!isTrustedYouTubeOrigin()) return
-                    post {
-                        isFullscreenExtendedActive = isExtended
-                        onFullscreenModeToggleListener?.invoke(isExtended)
-                        performHaptic()
-                    }
+            }
+            "fullscreen_tap" -> {
+                post { onFullscreenTapListener?.invoke() }
+            }
+            "manual_fullscreen_exit" -> {
+                post { onManualFullscreenExitListener?.invoke() }
+            }
+            "sponsor_skipped" -> {
+                val category = json.optString("category", "sponsor")
+                val durationSec = json.optDouble("durationSec", 0.0).toFloat()
+                post {
+                    statsRepository.recordSponsorSkipped(category, durationSec)
+                    performHaptic(HapticKind.CONFIRM)
                 }
-
-                @JavascriptInterface
-                fun onFullscreenTap() {
-                    if (!isTrustedYouTubeOrigin()) return
-                    post {
-                        onFullscreenTapListener?.invoke()
-                    }
-                }
-
-                @JavascriptInterface
-                fun onManualFullscreenExit() {
-                    if (!isTrustedYouTubeOrigin()) return
-                    post {
-                        onManualFullscreenExitListener?.invoke()
-                    }
-                }
-
-                @JavascriptInterface
-                fun triggerHapticFeedback() {
-                    if (!isTrustedYouTubeOrigin()) return
-                    post {
-                        performHaptic()
-                    }
-                }
-
-                @JavascriptInterface
-                fun onSponsorSkipped(category: String, durationSec: Float) {
-                    if (!isTrustedYouTubeOrigin()) return
-                    post {
-                        statsRepository.recordSponsorSkipped(category, durationSec)
-                        performHaptic()
-                    }
-                }
-
-                @JavascriptInterface
-                fun isSponsorBlockEnabled(): Boolean = isSponsorBlockActive
-
-                @JavascriptInterface
-                fun isShieldsEnabled(): Boolean = engine.isEnabled
-
-                @JavascriptInterface
-                fun isCosmeticEnabled(): Boolean = engine.isCosmeticEnabled
-
-                @JavascriptInterface
-                fun getThemeMode(): String = effectiveThemeName
-
-                @JavascriptInterface
-                fun getPreferredQuality(): String = preferredQualityCode
-
-                @JavascriptInterface
-                fun isFullscreenExtendedMode(): Boolean = isFullscreenExtendedActive
-
-                @JavascriptInterface
-                fun isDesktopMode(): Boolean = isDesktopModeActive
-            },
-            "AFShields"
-        )
+            }
+            "haptic" -> {
+                post { performHaptic(HapticKind.CONFIRM) }
+            }
+        }
     }
 
     private fun applyWebViewDarkening(isDarkAppearance: Boolean) {
@@ -519,28 +519,23 @@ class YouTubeWebView(
                 }
             }
         } catch (e: Exception) {
-            Log.w("AFShields", "Failed to apply WebView darkening setting: ${e.message}")
+            Log.w("AFShields", "WebView darkening config error: ${e.message}")
         }
     }
 
-    fun performHaptic() {
+    enum class HapticKind { CONFIRM, TICK }
+
+    fun performHaptic(kind: HapticKind = HapticKind.CONFIRM) {
         if (!isCustomHapticFeedbackEnabled) return
         try {
             isHapticFeedbackEnabled = true
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                performHapticFeedback(
-                    HapticFeedbackConstants.CONFIRM,
-                    HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
-                )
-            } else {
-                performHapticFeedback(
-                    HapticFeedbackConstants.VIRTUAL_KEY,
-                    HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
-                )
+            val constant = when {
+                kind == HapticKind.TICK -> HapticFeedbackConstants.CLOCK_TICK
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> HapticFeedbackConstants.CONFIRM
+                else -> HapticFeedbackConstants.VIRTUAL_KEY
             }
-        } catch (e: Exception) {
-            Log.w("AFShields", "Haptic feedback warning: ${e.message}")
-        }
+            performHapticFeedback(constant, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)
+        } catch (_: Exception) { }
     }
 
     fun setThemeMode(mode: AppThemeMode, isDarkAppearance: Boolean) {
@@ -550,31 +545,24 @@ class YouTubeWebView(
 
         val bgColor = when (jsTheme) {
             "LIGHT" -> Color.WHITE
-            "DARK" -> Color.parseColor("#0F0F0F")
+            "DARK" -> Color.parseColor("#0F0F11")
             else -> Color.BLACK
         }
         setBackgroundColor(bgColor)
         applyWebViewDarkening(isDarkAppearance)
 
-        val prefCookie = if (isLight) {
-            "PREF=f6=80000&tz=UTC; path=/; domain=.youtube.com"
-        } else {
-            "PREF=f6=400&tz=UTC; path=/; domain=.youtube.com"
-        }
+        val prefCookie = buildThemeCookie(isLight)
         try {
             val cookieManager = CookieManager.getInstance()
             cookieManager.setCookie("https://m.youtube.com", prefCookie)
             cookieManager.setCookie("https://www.youtube.com", prefCookie)
             cookieManager.flush()
-        } catch (e: Exception) {
-            Log.w("AFShields", "Failed to update theme cookie: ${e.message}")
-        }
+        } catch (_: Exception) { }
 
         val polarityChanged = lastIsLightPolarity != isLight
         lastIsLightPolarity = isLight
 
-        if (polarityChanged && !url.isNullOrEmpty()) {
-            // Preserve current watch timestamp when reloading YouTube to apply server/CSS light vs dark tokens cleanly
+        if (polarityChanged && !url.isNullOrEmpty() && url != "about:blank") {
             evaluateJavascript(
                 """
                 (function() {
@@ -648,6 +636,39 @@ class YouTubeWebView(
         )
     }
 
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.25f, 3.0f)
+        preferredPlaybackSpeed = clamped
+        evaluateJavascript(
+            "if (typeof window.__af_set_playback_speed === 'function') { window.__af_set_playback_speed($clamped); } else { var v = document.querySelector('video'); if (v) v.playbackRate = $clamped; }",
+            null
+        )
+    }
+
+    fun seekToMs(positionMs: Long) {
+        val sec = (positionMs.coerceAtLeast(0L)) / 1000.0
+        evaluateJavascript(
+            "if (typeof window.__af_seek_to === 'function') { window.__af_seek_to($sec); } else { var v = document.querySelector('video'); if (v) v.currentTime = $sec; }",
+            null
+        )
+    }
+
+    fun seekRelativeMs(deltaMs: Long) {
+        val deltaSec = deltaMs / 1000.0
+        evaluateJavascript(
+            "if (typeof window.__af_seek_relative === 'function') { window.__af_seek_relative($deltaSec); } else { var v = document.querySelector('video'); if (v) v.currentTime = Math.max(0, v.currentTime + ($deltaSec)); }",
+            null
+        )
+    }
+
+    fun setVolumeMultiplier(multiplier: Float) {
+        val clamped = multiplier.coerceIn(0f, 1f)
+        evaluateJavascript(
+            "var v = document.querySelector('video'); if (v) v.volume = $clamped;",
+            null
+        )
+    }
+
     fun setFullscreenExtendedMode(extended: Boolean) {
         isFullscreenExtendedActive = extended
         evaluateJavascript(
@@ -680,6 +701,27 @@ class YouTubeWebView(
     fun playPlaybackExplicitly() {
         evaluateJavascript(
             "if (typeof window.__af_explicit_play === 'function') { window.__af_explicit_play(); } else { var v = document.querySelector('video'); if (v) v.play(); }",
+            null
+        )
+    }
+
+    fun togglePlaybackExplicitly() {
+        evaluateJavascript(
+            "var v = document.querySelector('video'); if (v) { if (v.paused) { if (typeof window.__af_explicit_play === 'function') window.__af_explicit_play(); else v.play(); } else { if (typeof window.__af_explicit_pause === 'function') window.__af_explicit_pause(); else v.pause(); } }",
+            null
+        )
+    }
+
+    fun playNextTrack() {
+        evaluateJavascript(
+            "var b = document.querySelector('.ytp-next-button, button[aria-label*=\"Next video\" i], button[aria-label*=\"Next\" i]'); if (b) b.click();",
+            null
+        )
+    }
+
+    fun playPreviousTrack() {
+        evaluateJavascript(
+            "var b = document.querySelector('.ytp-prev-button, button[aria-label*=\"Previous video\" i], button[aria-label*=\"Previous\" i]'); if (b) b.click();",
             null
         )
     }
@@ -772,14 +814,17 @@ class YouTubeWebView(
         loadUrl(if (isDesktopModeActive) YOUTUBE_DESKTOP_URL else YOUTUBE_MOBILE_URL)
     }
 
+    fun openYouTubeSearch() {
+        val base = if (isDesktopModeActive) YOUTUBE_DESKTOP_URL else YOUTUBE_MOBILE_URL
+        loadUrl("${base}results")
+    }
+
     fun reloadCurrentPage() {
         reload()
     }
 
     fun clearBrowsingPrivacyData(clearCookies: Boolean, clearStorage: Boolean, clearCache: Boolean) {
-        if (clearCache) {
-            clearCache(true)
-        }
+        if (clearCache) clearCache(true)
         if (clearStorage) {
             clearFormData()
             WebStorage.getInstance().deleteAllData()
@@ -790,17 +835,12 @@ class YouTubeWebView(
         }
     }
 
-    @Suppress("DEPRECATION")
     fun trimMemory(level: Int) {
         try {
-            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
-                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
-            ) {
+            if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
                 clearCache(false)
             }
-        } catch (e: Exception) {
-            Log.w("AFShields", "trimMemory error: ${e.message}")
-        }
+        } catch (_: Exception) { }
     }
 
     companion object {

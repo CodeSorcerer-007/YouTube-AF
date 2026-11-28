@@ -2,58 +2,36 @@ package com.af.youtube
 
 import android.app.Application
 import android.content.ComponentCallbacks2
-import com.af.youtube.adblock.engine.AdBlockEngine
-import com.af.youtube.adblock.filter.FilterListManager
-import com.af.youtube.adblock.stats.AdBlockStatsRepository
-import com.af.youtube.data.UserPreferencesRepository
+import com.af.youtube.adblock.filter.FilterSyncWorker
+import com.af.youtube.di.AppContainer
+import com.af.youtube.di.ContainerProvider
 import com.af.youtube.playback.PlaybackManager
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-class AFYouTubeApp : Application() {
+class AFYouTubeApp : Application(), ContainerProvider {
 
-    val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
-    lateinit var statsRepository: AdBlockStatsRepository
-        private set
-
-    lateinit var adBlockEngine: AdBlockEngine
-        private set
-
-    lateinit var filterListManager: FilterListManager
-        private set
-
-    lateinit var userPreferences: UserPreferencesRepository
+    override lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
-        instance = this
+        container = AppContainer(this)
 
-        userPreferences = UserPreferencesRepository(this)
-        statsRepository = AdBlockStatsRepository()
-        adBlockEngine = AdBlockEngine(statsRepository)
-        filterListManager = FilterListManager(this, adBlockEngine)
-
-        // Initialize engine and filter lists immediately
-        applicationScope.launch(Dispatchers.IO) {
-            val isEnabled = userPreferences.adBlockEnabled.first()
-            val isCosmeticEnabled = userPreferences.cosmeticFilterEnabled.first()
-            adBlockEngine.isEnabled = isEnabled
-            adBlockEngine.isCosmeticEnabled = isCosmeticEnabled
-            filterListManager.loadAllFilters()
+        container.applicationScope.launch(Dispatchers.IO) {
+            val prefs = container.userPreferences.appPreferences.first()
+            container.adBlockEngine.isEnabled = prefs.adBlockEnabled
+            container.adBlockEngine.isCosmeticEnabled = prefs.cosmeticFilterEnabled
+            container.filterListManager.loadAllFilters()
         }
+
+        FilterSyncWorker.schedulePeriodicSync(this)
     }
 
-    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
-            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
-        ) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             PlaybackManager.trimMemory(level)
         }
     }
@@ -62,10 +40,5 @@ class AFYouTubeApp : Application() {
     override fun onLowMemory() {
         super.onLowMemory()
         PlaybackManager.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
-    }
-
-    companion object {
-        lateinit var instance: AFYouTubeApp
-            private set
     }
 }

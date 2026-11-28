@@ -1,14 +1,19 @@
 package com.af.youtube.webview
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.util.Log
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.ServiceWorkerClientCompat
 import androidx.webkit.ServiceWorkerControllerCompat
+import androidx.webkit.WebViewFeature
 import com.af.youtube.adblock.engine.AdBlockEngine
 import com.af.youtube.adblock.engine.UrlPatternMatcher
 import java.io.ByteArrayInputStream
@@ -30,7 +35,14 @@ class YouTubeWebViewClient(
         private set
 
     @Volatile
+    var lastCommittedHost: String = "m.youtube.com"
+        private set
+
+    @Volatile
     private var hasMainFrameErrorThisLoad: Boolean = false
+
+    @Volatile
+    private var lastInjectedUrlKey: String = ""
 
     private val cachedScriptlet: String by lazy {
         try {
@@ -48,16 +60,19 @@ class YouTubeWebViewClient(
     }
 
     private fun setupServiceWorkerInterception() {
-        try {
-            val swController = ServiceWorkerControllerCompat.getInstance()
-            swController.setServiceWorkerClient(object : ServiceWorkerClientCompat() {
-                override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
-                    return interceptRequest(request)
-                }
-            })
-            Log.d(tag, "ServiceWorker interception enabled successfully")
-        } catch (e: Throwable) {
-            Log.w(tag, "ServiceWorker interception not supported or restricted: ${e.message}")
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE)) {
+            try {
+                val swController = ServiceWorkerControllerCompat.getInstance()
+                swController.setServiceWorkerClient(object : ServiceWorkerClientCompat() {
+                    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                        return interceptRequest(request)
+                    }
+                })
+            } catch (e: Throwable) {
+                Log.w(tag, "ServiceWorker interception restricted: ${e.message}")
+            }
+        } else {
+            Log.w(tag, "ServiceWorker interception unsupported on this WebView")
         }
     }
 
@@ -71,24 +86,20 @@ class YouTubeWebViewClient(
 
     private fun interceptRequest(request: WebResourceRequest): WebResourceResponse? {
         val url = request.url.toString()
-        val headers = request.requestHeaders
-        val isForMainFrame = request.isForMainFrame
-
         val result = engine.evaluate(
             url = url,
-            headers = headers,
-            isForMainFrame = isForMainFrame
+            headers = request.requestHeaders,
+            isForMainFrame = request.isForMainFrame,
+            pageOriginHost = lastCommittedHost
         )
 
         if (result.isBlocked) {
-            Log.i(tag, "[BLOCKED] (${result.category}) $url | Rule: ${result.matchedRule?.raw}")
             return WebResourceResponse(
                 "text/plain",
                 "UTF-8",
                 ByteArrayInputStream(ByteArray(0))
             )
         }
-
         return null
     }
 
@@ -97,64 +108,84 @@ class YouTubeWebViewClient(
         val urlString = uri.toString()
         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: ""
 
-        // Handle YouTube intent:// and vnd.youtube: scheme redirects that try to open the native app
         if (scheme == "intent" || scheme == "vnd.youtube") {
-            try {
-                if (scheme == "vnd.youtube") {
-                    val ssp = uri.schemeSpecificPart?.removePrefix("//")?.trim() ?: ""
-                    val videoId = ssp.substringBefore('?').substringBefore('/').trim()
-                    val query = uri.query?.let { "?$it" } ?: ""
-                    val targetUrl = if (videoId.isNotEmpty() && !videoId.contains(".")) {
-                        "https://m.youtube.com/watch?v=$videoId"
-                    } else {
-                        "https://m.youtube.com/${uri.path ?: ""}$query"
-                    }
-                    view?.post { view.loadUrl(targetUrl) }
-                    return true
-                }
-                val parsedIntent = android.content.Intent.parseUri(urlString, android.content.Intent.URI_INTENT_SCHEME)
-                val fallbackUrl = parsedIntent.getStringExtra("browser_fallback_url")
-                if (!fallbackUrl.isNullOrEmpty()) {
-                    view?.post { view.loadUrl(fallbackUrl) }
-                    return true
-                }
-                val rawHost = uri.host ?: "m.youtube.com"
-                val path = uri.path ?: ""
-                val query = uri.query?.let { "?$it" } ?: ""
-                val targetHost = if (rawHost.contains("youtube.com")) rawHost else "m.youtube.com"
-                val httpsUrl = "https://$targetHost$path$query"
-                view?.post { view.loadUrl(httpsUrl) }
-                return true
-            } catch (e: Exception) {
-                Log.w(tag, "Failed to parse intent URI: ${e.message}")
-            }
-            return true // Prevent WebView from loading unknown scheme
+            return handleAppRedirectScheme(view, uri, urlString, scheme)
         }
 
         val host = uri.host?.lowercase(Locale.ROOT) ?: ""
-
-        // Strictly permit YouTube and Google authentication navigation inside the WebView
         if (isPermittedHost(host)) {
-            return false // Allow WebView to load
+            // Strip YouTube share/tracking query params (e.g. `si`) when navigating main frame
+            if (engine.isEnabled && request.isForMainFrame && uri.queryParameterNames.contains("si")) {
+                val cleaned = stripTrackingParams(uri)
+                if (cleaned != urlString) {
+                    view?.post { view.loadUrl(cleaned) }
+                    return true
+                }
+            }
+            return false
         }
 
-        // For external websites (e.g. links in video descriptions or creator comments),
-        // cleanly open them in the device's default system browser.
         if (scheme == "http" || scheme == "https") {
             try {
-                val browserIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).apply {
-                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(browserIntent)
-                Log.d(tag, "Opened external link in system browser: $urlString")
             } catch (e: Exception) {
                 Log.w(tag, "Failed to launch external browser for $urlString: ${e.message}")
             }
             return true
         }
 
-        Log.w(tag, "Blocked unsupported scheme or tracking URL: $urlString")
         return true
+    }
+
+    private fun handleAppRedirectScheme(
+        view: WebView?,
+        uri: Uri,
+        urlString: String,
+        scheme: String
+    ): Boolean {
+        try {
+            if (scheme == "vnd.youtube") {
+                val ssp = uri.schemeSpecificPart?.removePrefix("//")?.trim() ?: ""
+                val videoId = ssp.substringBefore('?').substringBefore('/').trim()
+                val query = uri.query?.let { "?$it" } ?: ""
+                val targetUrl = if (videoId.isNotEmpty() && !videoId.contains(".")) {
+                    "https://m.youtube.com/watch?v=$videoId"
+                } else {
+                    "https://m.youtube.com/${uri.path ?: ""}$query"
+                }
+                view?.post { view.loadUrl(targetUrl) }
+                return true
+            }
+            val parsedIntent = Intent.parseUri(urlString, Intent.URI_INTENT_SCHEME)
+            val fallbackUrl = parsedIntent.getStringExtra("browser_fallback_url")
+            if (!fallbackUrl.isNullOrEmpty()) {
+                view?.post { view.loadUrl(fallbackUrl) }
+                return true
+            }
+            val rawHost = uri.host ?: "m.youtube.com"
+            val path = uri.path ?: ""
+            val query = uri.query?.let { "?$it" } ?: ""
+            val targetHost = if (rawHost.contains("youtube.com")) rawHost else "m.youtube.com"
+            view?.post { view.loadUrl("https://$targetHost$path$query") }
+        } catch (e: Exception) {
+            Log.w(tag, "Failed to parse redirect URI: ${e.message}")
+        }
+        return true
+    }
+
+    private fun stripTrackingParams(uri: Uri): String {
+        val builder = uri.buildUpon().clearQuery()
+        for (name in uri.queryParameterNames) {
+            if (name !in TRACKING_QUERY_PARAMS) {
+                for (value in uri.getQueryParameters(name)) {
+                    builder.appendQueryParameter(name, value)
+                }
+            }
+        }
+        return builder.build().toString()
     }
 
     private fun isPermittedHost(host: String): Boolean {
@@ -170,26 +201,20 @@ class YouTubeWebViewClient(
             "ytimg.com"
         )
         if (allowedSuffixes.any { host == it || host.endsWith(".$it") }) return true
-        // Permit regional Google Account sign-in domains (e.g., accounts.google.co.in / accounts.google.de)
         return host.startsWith("accounts.google.")
     }
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
         hasMainFrameErrorThisLoad = false
-        if (!url.isNullOrEmpty() && !url.startsWith("about:")) {
-            lastCommittedUrl = url
-            onUrlUpdatedCallback?.invoke(url)
-        }
+        lastInjectedUrlKey = ""
+        updateCommittedOrigin(url)
     }
 
     override fun onPageCommitVisible(view: WebView?, url: String?) {
         super.onPageCommitVisible(view, url)
         if (view != null && url != null) {
-            if (!url.startsWith("about:")) {
-                lastCommittedUrl = url
-                onUrlUpdatedCallback?.invoke(url)
-            }
+            updateCommittedOrigin(url)
             if (!hasMainFrameErrorThisLoad) {
                 onMainFrameRecoveredCallback?.invoke()
             }
@@ -201,10 +226,7 @@ class YouTubeWebViewClient(
     override fun onPageFinished(view: WebView?, url: String?) {
         super.onPageFinished(view, url)
         if (view != null && url != null) {
-            if (!url.startsWith("about:")) {
-                lastCommittedUrl = url
-                onUrlUpdatedCallback?.invoke(url)
-            }
+            updateCommittedOrigin(url)
             if (!hasMainFrameErrorThisLoad) {
                 onMainFrameRecoveredCallback?.invoke()
             }
@@ -215,32 +237,36 @@ class YouTubeWebViewClient(
 
     override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
         super.doUpdateVisitedHistory(view, url, isReload)
-        // YouTube is a Single Page App (SPA) that navigates via pushState;
-        // re-inject shields on every in-app URL update.
         if (view != null && url != null) {
-            if (!url.startsWith("about:")) {
-                lastCommittedUrl = url
-                onUrlUpdatedCallback?.invoke(url)
-            }
+            updateCommittedOrigin(url)
             injectShields(view, url)
+        }
+    }
+
+    private fun updateCommittedOrigin(url: String?) {
+        if (!url.isNullOrEmpty() && !url.startsWith("about:")) {
+            lastCommittedUrl = url
+            val extracted = UrlPatternMatcher.extractDomainFromUrl(url)
+            if (extracted.isNotEmpty()) {
+                lastCommittedHost = extracted
+            }
+            onUrlUpdatedCallback?.invoke(url)
         }
     }
 
     override fun onReceivedError(
         view: WebView?,
         request: WebResourceRequest?,
-        error: android.webkit.WebResourceError?
+        error: WebResourceError?
     ) {
         super.onReceivedError(view, request, error)
         if (request?.isForMainFrame == true && error != null) {
             val code = error.errorCode
             val desc = error.description?.toString().orEmpty()
-            // Ignore benign aborted requests caused by rapid SPA/redirect transitions
             if (desc.contains("ERR_ABORTED", ignoreCase = true) || code == ERROR_UNSUPPORTED_SCHEME) {
                 return
             }
             hasMainFrameErrorThisLoad = true
-            Log.e(tag, "MainFrame error ($code): $desc on ${request.url}")
             onMainFrameErrorCallback?.invoke(code, desc, request.url.toString())
         }
     }
@@ -253,7 +279,6 @@ class YouTubeWebViewClient(
         super.onReceivedHttpError(view, request, errorResponse)
         if (request?.isForMainFrame == true && errorResponse != null) {
             val status = errorResponse.statusCode
-            Log.e(tag, "HTTP error $status on ${request.url}")
             if (status >= 500) {
                 hasMainFrameErrorThisLoad = true
                 onMainFrameErrorCallback?.invoke(status, "HTTP $status ${errorResponse.reasonPhrase}", request.url.toString())
@@ -261,27 +286,31 @@ class YouTubeWebViewClient(
         }
     }
 
-    override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
-        val didCrash = detail?.didCrash() ?: false
-        Log.e(tag, "Render process gone! didCrash = $didCrash, priorityAtExit = ${detail?.rendererPriorityAtExit()}")
+    override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+        Log.e(tag, "Render process exited; didCrash=${detail?.didCrash()}")
         view?.post {
-            try {
-                view.loadUrl("https://m.youtube.com")
-            } catch (e: Exception) {
-                Log.e(tag, "Failed to reload after render process gone: ${e.message}")
-            }
+            runCatching { view.loadUrl(YouTubeWebView.YOUTUBE_MOBILE_URL) }
         }
         return true
     }
 
     private fun injectShields(view: WebView, url: String) {
         try {
+            val ytwv = view as? YouTubeWebView
             val shieldsOn = engine.isEnabled
             val cosmeticOn = engine.isCosmeticEnabled
-            view.evaluateJavascript(
-                "window.__af_shields_enabled = $shieldsOn; window.__af_cosmetic_enabled = $cosmeticOn;",
-                null
-            )
+            val configJs = buildString {
+                append("window.__af_shields_enabled = ").append(shieldsOn).append(';')
+                append("window.__af_cosmetic_enabled = ").append(cosmeticOn).append(';')
+                if (ytwv != null) {
+                    append("window.__af_sponsorblock_enabled = ").append(ytwv.isSponsorBlockActive).append(';')
+                    append("window.__af_desktop_mode = ").append(ytwv.desktopModeActive).append(';')
+                    append("window.__af_current_theme = '").append(ytwv.effectiveThemeNameValue).append("';")
+                    append("window.__af_preferred_quality = '").append(ytwv.preferredQualityCode).append("';")
+                    append("window.__af_preferred_speed = ").append(ytwv.preferredPlaybackSpeed).append(';')
+                }
+            }
+            view.evaluateJavascript(configJs, null)
 
             val domain = UrlPatternMatcher.extractDomainFromUrl(url)
             if (shieldsOn && cosmeticOn) {
@@ -294,10 +323,18 @@ class YouTubeWebViewClient(
             }
 
             if (cachedScriptlet.isNotEmpty()) {
-                view.evaluateJavascript(cachedScriptlet, null)
+                // Re-running init triggers __af_reinit_shields if already mounted in the same document
+                if (lastInjectedUrlKey != url) {
+                    lastInjectedUrlKey = url
+                    view.evaluateJavascript(cachedScriptlet, null)
+                }
             }
         } catch (e: Exception) {
             Log.e(tag, "Error injecting shields: ${e.message}")
         }
+    }
+
+    companion object {
+        private val TRACKING_QUERY_PARAMS = setOf("si", "pp")
     }
 }

@@ -4,24 +4,37 @@ import com.af.youtube.adblock.model.AdBlockRule
 import java.util.concurrent.CopyOnWriteArrayList
 
 class CosmeticFilterManager {
-    private val rules = CopyOnWriteArrayList<AdBlockRule.CosmeticRule>()
+    private val hideRules = CopyOnWriteArrayList<AdBlockRule.CosmeticRule>()
+    private val exceptionRules = CopyOnWriteArrayList<AdBlockRule.CosmeticRule>()
 
     fun addRule(rule: AdBlockRule.CosmeticRule) {
-        rules.add(rule)
+        if (rule.isException) {
+            exceptionRules.add(rule)
+        } else {
+            hideRules.add(rule)
+        }
     }
 
     fun addRules(newRules: Collection<AdBlockRule.CosmeticRule>) {
-        rules.addAll(newRules)
+        newRules.forEach(::addRule)
     }
 
     fun clear() {
-        rules.clear()
+        hideRules.clear()
+        exceptionRules.clear()
     }
 
     fun generateStylesheetForDomain(domain: String): String {
-        val applicableSelectors = mutableListOf<String>()
-        for (rule in rules) {
-            if (rule.appliesTo(domain)) {
+        val excludedSelectors = HashSet<String>()
+        for (ex in exceptionRules) {
+            if (ex.appliesTo(domain)) {
+                excludedSelectors.add(ex.selector)
+            }
+        }
+
+        val applicableSelectors = LinkedHashSet<String>()
+        for (rule in hideRules) {
+            if (rule.appliesTo(domain) && !excludedSelectors.contains(rule.selector)) {
                 applicableSelectors.add(rule.selector)
             }
         }

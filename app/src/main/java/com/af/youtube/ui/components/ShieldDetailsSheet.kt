@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,52 +51,56 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.af.youtube.R
 import com.af.youtube.adblock.filter.FilterListStatus
+import com.af.youtube.adblock.model.BlockCategory
 import com.af.youtube.adblock.model.BlockedRequest
-import com.af.youtube.ui.theme.AccentCrimson
-import com.af.youtube.ui.theme.LightBorder
-import com.af.youtube.ui.theme.ShieldEmerald
-import com.af.youtube.ui.theme.ShieldEmeraldDeep
-import com.af.youtube.ui.theme.SponsorAmber
-import com.af.youtube.ui.theme.TrackerIndigo
+import com.af.youtube.ui.theme.LocalAFSemanticColors
+import com.af.youtube.ui.theme.TabularNumericStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShieldDetailsSheet(
     sheetState: SheetState,
     isShieldEnabled: Boolean,
-    isDarkAppearance: Boolean = true,
     onToggleShield: (Boolean) -> Unit,
     adsBlockedCount: Long,
     trackersBlockedCount: Long,
     requestsEvaluatedCount: Long,
-    sponsorsSkippedCount: Long = 0L,
+    sponsorsSkippedCount: Long,
+    sponsorSecondsSaved: Long,
     recentBlockedRequests: List<BlockedRequest>,
     filterLists: List<FilterListStatus>,
     isUpdatingFilters: Boolean,
     onUpdateFiltersClick: () -> Unit,
     onRefreshPageClick: () -> Unit,
-    onShareClick: () -> Unit = {},
+    onShareClick: () -> Unit,
     onOpenSettingsClick: () -> Unit,
     onDismissRequest: () -> Unit
 ) {
-    val sheetBg = if (isDarkAppearance) Color(0xFF0C0E15) else MaterialTheme.colorScheme.background
-    val cardBg = if (isDarkAppearance) Color(0xFF141824) else MaterialTheme.colorScheme.surface
-    val cardBorder = if (isDarkAppearance) Color.White.copy(alpha = 0.08f) else LightBorder
+    val semanticColors = LocalAFSemanticColors.current
+    val haptic = LocalHapticFeedback.current
+
+    val sheetBg = MaterialTheme.colorScheme.surface
+    val cardBg = MaterialTheme.colorScheme.surfaceVariant
+    val cardBorder = semanticColors.hairline
     val primaryInk = MaterialTheme.colorScheme.onSurface
     val secondaryInk = MaterialTheme.colorScheme.onSurfaceVariant
-    val emeraldAccent = if (isDarkAppearance) ShieldEmerald else ShieldEmeraldDeep
-    val sponsorAccent = if (isDarkAppearance) SponsorAmber else Color(0xFFC67C00)
-    val trackerAccent = if (isDarkAppearance) TrackerIndigo else Color(0xFF5D3FD3)
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -109,7 +114,7 @@ fun ShieldDetailsSheet(
                     .width(40.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(if (isDarkAppearance) Color(0xFF2E3548) else LightBorder)
+                    .background(cardBorder)
             )
         }
     ) {
@@ -120,32 +125,31 @@ fun ShieldDetailsSheet(
                 .padding(bottom = 18.dp)
                 .navigationBarsPadding()
         ) {
-            // Hero Protection Banner
+            val bannerBg = if (isShieldEnabled) {
+                semanticColors.shieldGreenContainer
+            } else {
+                cardBg
+            }
             val bannerBorder = if (isShieldEnabled) {
-                emeraldAccent.copy(alpha = 0.36f)
+                semanticColors.shieldGreen.copy(alpha = 0.42f)
             } else {
                 cardBorder
-            }
-            val bannerGradient = if (isDarkAppearance) {
-                if (isShieldEnabled) {
-                    Brush.linearGradient(colors = listOf(Color(0xFF11231C), Color(0xFF121622)))
-                } else {
-                    Brush.linearGradient(colors = listOf(Color(0xFF1A1D29), Color(0xFF131620)))
-                }
-            } else {
-                if (isShieldEnabled) {
-                    Brush.linearGradient(colors = listOf(Color(0xFFEDF9F2), Color(0xFFFFFFFF)))
-                } else {
-                    Brush.linearGradient(colors = listOf(Color(0xFFF6F7FA), Color(0xFFFFFFFF)))
-                }
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(bannerGradient)
+                    .background(bannerBg)
                     .border(1.dp, bannerBorder, RoundedCornerShape(18.dp))
+                    .toggleable(
+                        value = isShieldEnabled,
+                        role = Role.Switch,
+                        onValueChange = { next ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggleShield(next)
+                        }
+                    )
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -156,47 +160,37 @@ fun ShieldDetailsSheet(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(40.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(
-                                if (isShieldEnabled) emeraldAccent.copy(alpha = 0.16f)
-                                else if (isDarkAppearance) Color(0xFF252A38) else Color(0xFFE9EDF5)
-                            )
-                            .border(
-                                1.dp,
-                                if (isShieldEnabled) emeraldAccent.copy(alpha = 0.4f) else cardBorder,
-                                RoundedCornerShape(12.dp)
+                                if (isShieldEnabled) semanticColors.shieldGreen.copy(alpha = 0.16f)
+                                else cardBorder.copy(alpha = 0.35f)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Shield,
                             contentDescription = null,
-                            tint = if (isShieldEnabled) emeraldAccent else secondaryInk,
-                            modifier = Modifier.size(21.dp)
+                            tint = if (isShieldEnabled) semanticColors.shieldGreen else secondaryInk,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = if (isShieldEnabled) "Shields Active" else "Shields Paused",
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = primaryInk
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isShieldEnabled) emeraldAccent else AccentCrimson)
-                            )
-                        }
+                        Text(
+                            text = stringResource(
+                                if (isShieldEnabled) R.string.shields_active_title else R.string.shields_paused_title
+                            ),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = primaryInk,
+                            modifier = Modifier.semantics { heading() }
+                        )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = if (isShieldEnabled) "On-device ad & tracker blocking active" else "Tap switch to resume protection",
-                            fontSize = 11.5.sp,
+                            text = stringResource(
+                                if (isShieldEnabled) R.string.shields_active_subtitle else R.string.shields_paused_subtitle
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
                             color = secondaryInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -208,38 +202,39 @@ fun ShieldDetailsSheet(
 
                 Switch(
                     checked = isShieldEnabled,
-                    onCheckedChange = onToggleShield,
+                    onCheckedChange = null,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
-                        checkedTrackColor = emeraldAccent,
-                        uncheckedTrackColor = if (isDarkAppearance) Color(0xFF2A3040) else Color(0xFFD9DFEB),
-                        uncheckedThumbColor = if (isDarkAppearance) Color(0xFFAEB6C8) else Color.White
+                        checkedTrackColor = semanticColors.shieldGreen,
+                        uncheckedTrackColor = cardBorder,
+                        uncheckedThumbColor = Color.White
                     )
                 )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 2x2 Bento Stat Cards Grid
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StatCard(
-                    title = "Ads Blocked",
+                    title = stringResource(R.string.stat_ads_blocked),
                     value = adsBlockedCount.toString(),
-                    accentColor = AccentCrimson,
+                    accentColor = semanticColors.crimson,
                     icon = Icons.Default.VisibilityOff,
                     cardBg = cardBg,
+                    hairline = cardBorder,
                     secondaryInk = secondaryInk,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
-                    title = "Trackers Stopped",
+                    title = stringResource(R.string.stat_trackers_stopped),
                     value = trackersBlockedCount.toString(),
-                    accentColor = trackerAccent,
+                    accentColor = semanticColors.trackerInfo,
                     icon = Icons.Default.Radar,
                     cardBg = cardBg,
+                    hairline = cardBorder,
                     secondaryInk = secondaryInk,
                     modifier = Modifier.weight(1f)
                 )
@@ -249,21 +244,28 @@ fun ShieldDetailsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val sponsorLabel = if (sponsorSecondsSaved > 0L) {
+                    stringResource(R.string.stat_time_saved, formatSavedTime(sponsorSecondsSaved))
+                } else {
+                    stringResource(R.string.stat_sponsors_skipped)
+                }
                 StatCard(
-                    title = "Sponsors Skipped",
+                    title = sponsorLabel,
                     value = sponsorsSkippedCount.toString(),
-                    accentColor = sponsorAccent,
+                    accentColor = semanticColors.sponsorAmber,
                     icon = Icons.Default.Bolt,
                     cardBg = cardBg,
+                    hairline = cardBorder,
                     secondaryInk = secondaryInk,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
-                    title = "Requests Inspected",
+                    title = stringResource(R.string.stat_requests_checked),
                     value = requestsEvaluatedCount.toString(),
-                    accentColor = emeraldAccent,
+                    accentColor = semanticColors.shieldGreen,
                     icon = Icons.Default.VerifiedUser,
                     cardBg = cardBg,
+                    hairline = cardBorder,
                     secondaryInk = secondaryInk,
                     modifier = Modifier.weight(1f)
                 )
@@ -271,49 +273,56 @@ fun ShieldDetailsSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Tactile Quick Action Buttons (48dp accessible height)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SheetActionButton(
                     icon = Icons.Default.Refresh,
-                    label = "Refresh",
+                    label = stringResource(R.string.action_refresh),
                     cardBg = cardBg,
                     cardBorder = cardBorder,
                     inkColor = primaryInk,
-                    onClick = onRefreshPageClick,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onRefreshPageClick()
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 SheetActionButton(
                     icon = Icons.Default.Share,
-                    label = "Share",
+                    label = stringResource(R.string.action_share),
                     cardBg = cardBg,
                     cardBorder = cardBorder,
                     inkColor = primaryInk,
-                    onClick = onShareClick,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onShareClick()
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 SheetActionButton(
                     icon = Icons.Default.Settings,
-                    label = "Settings",
+                    label = stringResource(R.string.action_settings),
                     cardBg = cardBg,
                     cardBorder = cardBorder,
                     inkColor = primaryInk,
-                    onClick = onOpenSettingsClick,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenSettingsClick()
+                    },
                     modifier = Modifier.weight(1f)
                 )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Filter Lists Engine Card
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(cardBg)
-                    .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
+                    .border(0.8.dp, cardBorder, RoundedCornerShape(16.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Row(
@@ -322,47 +331,45 @@ fun ShieldDetailsSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "FILTER ENGINE",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.9.sp,
-                        color = secondaryInk
+                        text = stringResource(R.string.section_filter_lists),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = secondaryInk,
+                        modifier = Modifier.semantics { heading() }
                     )
                     if (isUpdatingFilters) {
                         Box(
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 40.dp),
                             contentAlignment = Alignment.CenterEnd
                         ) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = emeraldAccent
+                                color = semanticColors.shieldGreen
                             )
                         }
                     } else {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .clickable(onClick = onUpdateFiltersClick)
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onUpdateFiltersClick()
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = semanticColors.shieldGreen.copy(alpha = 0.14f),
+                            border = BorderStroke(0.8.dp, semanticColors.shieldGreen.copy(alpha = 0.38f)),
+                            modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = emeraldAccent.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, emeraldAccent.copy(alpha = 0.35f))
-                            ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                                 Text(
-                                    text = "Update Rules",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = emeraldAccent,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    text = stringResource(R.string.action_update_rules),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semanticColors.shieldGreen
                                 )
                             }
                         }
                     }
                 }
 
+                Spacer(modifier = Modifier.height(4.dp))
                 filterLists.forEach { fl ->
                     Row(
                         modifier = Modifier
@@ -371,88 +378,82 @@ fun ShieldDetailsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Box(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(if (fl.ruleCount > 0) emeraldAccent else sponsorAccent)
+                                    .background(if (fl.ruleCount > 0) semanticColors.shieldGreen else semanticColors.sponsorAmber)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = fl.name,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = primaryInk
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = primaryInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "${fl.ruleCount} rules",
-                            style = TextStyle(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = secondaryInk,
-                                fontFeatureSettings = "tnum"
-                            )
+                            text = pluralStringResource(R.plurals.filter_rules_count, fl.ruleCount, fl.ruleCount),
+                            style = MaterialTheme.typography.labelMedium.merge(TabularNumericStyle),
+                            color = secondaryInk
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Live Intercept Log (with explicit calm empty state)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(cardBg)
-                    .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
+                    .border(0.8.dp, cardBorder, RoundedCornerShape(16.dp))
                     .padding(14.dp)
             ) {
                 Text(
-                    text = "LIVE INTERCEPT LOG",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.9.sp,
-                    color = secondaryInk
+                    text = stringResource(R.string.section_recent_blocks),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = secondaryInk,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
                 if (recentBlockedRequests.isEmpty()) {
                     Text(
-                        text = if (isShieldEnabled) {
-                            "Quiet so far — blocked ad and telemetry requests will appear here live."
-                        } else {
-                            "Shields are paused. Resume protection above to intercept requests."
-                        },
-                        fontSize = 12.sp,
+                        text = stringResource(
+                            if (isShieldEnabled) R.string.log_empty_active else R.string.log_empty_paused
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
                         color = secondaryInk
                     )
                 } else {
                     LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(112.dp)
+                            .height(136.dp)
                     ) {
-                        items(recentBlockedRequests) { req ->
+                        items(recentBlockedRequests, key = { it.id }) { req ->
                             BlockedRequestItem(req, primaryInk = primaryInk, secondaryInk = secondaryInk)
                         }
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(
-                text = "Made by Viswanathan Ashok",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = secondaryInk,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-            Spacer(modifier = Modifier.height(4.dp))
         }
+    }
+}
+
+private fun formatSavedTime(seconds: Long): String {
+    return if (seconds >= 60L) {
+        val m = seconds / 60L
+        val s = seconds % 60L
+        if (s > 0L) "${m}m ${s}s" else "${m}m"
+    } else {
+        "${seconds}s"
     }
 }
 
@@ -478,7 +479,7 @@ private fun SheetActionButton(
     Surface(
         shape = shape,
         color = cardBg,
-        border = BorderStroke(1.dp, cardBorder),
+        border = BorderStroke(0.8.dp, cardBorder),
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .graphicsLayer {
@@ -490,6 +491,7 @@ private fun SheetActionButton(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                role = Role.Button,
                 onClick = onClick
             )
     ) {
@@ -507,8 +509,7 @@ private fun SheetActionButton(
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge,
                 color = inkColor,
                 maxLines = 1,
                 softWrap = false
@@ -524,6 +525,7 @@ private fun StatCard(
     accentColor: Color,
     icon: ImageVector,
     cardBg: Color,
+    hairline: Color,
     secondaryInk: Color,
     modifier: Modifier = Modifier
 ) {
@@ -531,7 +533,7 @@ private fun StatCard(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(cardBg)
-            .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+            .border(0.8.dp, hairline, RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 11.dp)
     ) {
         Row(
@@ -541,18 +543,16 @@ private fun StatCard(
         ) {
             Text(
                 text = value,
-                style = TextStyle(
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = accentColor,
-                    fontFeatureSettings = "tnum"
-                )
+                style = MaterialTheme.typography.headlineMedium.merge(TabularNumericStyle),
+                fontWeight = FontWeight.Bold,
+                color = accentColor,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
             )
             Box(
                 modifier = Modifier
                     .size(26.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(accentColor.copy(alpha = 0.13f)),
+                    .background(accentColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -566,8 +566,7 @@ private fun StatCard(
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = title,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelMedium,
             color = secondaryInk,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -581,31 +580,51 @@ private fun BlockedRequestItem(
     primaryInk: Color,
     secondaryInk: Color
 ) {
+    val semanticColors = LocalAFSemanticColors.current
+    val (dotColor, tagLabel) = when (item.category) {
+        BlockCategory.ADVERTISEMENT -> semanticColors.crimson to stringResource(R.string.category_ad)
+        BlockCategory.TRACKER_TELEMETRY -> semanticColors.trackerInfo to stringResource(R.string.category_tracker)
+        BlockCategory.MALICIOUS_SCRIPT -> semanticColors.sponsorAmber to stringResource(R.string.category_script)
+        BlockCategory.COSMETIC_ELEMENT -> semanticColors.shieldGreen to stringResource(R.string.category_ad)
+    }
+
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .size(6.dp)
                 .clip(CircleShape)
-                .background(AccentCrimson)
+                .background(dotColor)
         )
         Spacer(modifier = Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.domain,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = primaryInk,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = item.domain,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (item.hitCount > 1) "$tagLabel · ×${item.hitCount}" else tagLabel,
+                    style = MaterialTheme.typography.labelSmall.merge(TabularNumericStyle),
+                    color = dotColor,
+                    maxLines = 1
+                )
+            }
             Text(
                 text = item.matchedRule,
-                fontSize = 10.sp,
+                style = MaterialTheme.typography.bodySmall,
                 color = secondaryInk,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

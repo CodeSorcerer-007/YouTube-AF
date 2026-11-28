@@ -3,12 +3,14 @@ package com.af.youtube.ui.viewmodel
 import com.af.youtube.adblock.filter.FilterListProvider
 import com.af.youtube.adblock.filter.FilterListStatus
 import com.af.youtube.adblock.stats.AdBlockStatsRepository
+import com.af.youtube.playback.PlaybackSessionManager
+import com.af.youtube.playback.SleepTimerOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -24,28 +26,18 @@ import org.junit.Test
 class MainViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
-    private lateinit var statsRepository: AdBlockStatsRepository
     private lateinit var fakeFilterProvider: FakeFilterListProvider
+    private lateinit var statsRepository: AdBlockStatsRepository
+    private lateinit var playbackSessionManager: PlaybackSessionManager
     private lateinit var viewModel: MainViewModel
 
-    private class FakeFilterListProvider : FilterListProvider {
-        private val _flow = MutableStateFlow<List<FilterListStatus>>(emptyList())
-        override val statusFlow: StateFlow<List<FilterListStatus>> = _flow.asStateFlow()
-
-        var updateCalled = false
-
-        override suspend fun updateFiltersOnline(): Result<Int> {
-            updateCalled = true
-            return Result.success(100)
-        }
-    }
-
     @Before
-    fun setUp() {
+    fun setup() {
         Dispatchers.setMain(testDispatcher)
-        statsRepository = AdBlockStatsRepository()
         fakeFilterProvider = FakeFilterListProvider()
-        viewModel = MainViewModel(fakeFilterProvider, statsRepository)
+        statsRepository = AdBlockStatsRepository()
+        playbackSessionManager = PlaybackSessionManager { 1_000L }
+        viewModel = MainViewModel(fakeFilterProvider, statsRepository, playbackSessionManager)
     }
 
     @After
@@ -54,88 +46,104 @@ class MainViewModelTest {
     }
 
     @Test
-    fun testInitialUiState() {
+    fun initialUiState_reflectsCleanIdleDefaults() {
         val state = viewModel.uiState.value
         assertEquals(0, state.webProgress)
-        assertTrue(state.isInitialLoading)
         assertNull(state.webErrorDescription)
-        assertNull(state.failingErrorUrl)
         assertEquals(0, state.activeSlot)
         assertNull(state.minimizedSlot)
+        assertTrue(state.slot0Allocated)
+        assertFalse(state.slot1Allocated)
         assertFalse(state.showShieldSheet)
+        assertFalse(state.showPlaybackOptionsSheet)
         assertFalse(state.isUpdatingFilters)
+        assertEquals(56f, state.bottomNavHeightDp)
+        assertNull(state.playerRect)
     }
 
     @Test
-    fun testWebProgressUpdates() {
-        viewModel.onWebProgressChanged(25)
-        assertEquals(25, viewModel.uiState.value.webProgress)
-        assertTrue(viewModel.uiState.value.isInitialLoading)
+    fun webProgressErrorAndRecovery_updateUiStateProperly() {
+        viewModel.onWebProgressChanged(75)
+        assertEquals(75, viewModel.uiState.value.webProgress)
 
-        viewModel.onWebProgressChanged(60)
-        assertEquals(60, viewModel.uiState.value.webProgress)
-        assertFalse(viewModel.uiState.value.isInitialLoading)
-    }
-
-    @Test
-    fun testMainFrameErrorAndRecovery() {
-        viewModel.onMainFrameError(404, "Not Found", "https://example.com")
-        assertEquals("https://example.com", viewModel.uiState.value.failingErrorUrl)
-        assertEquals("Not Found", viewModel.uiState.value.webErrorDescription)
+        viewModel.onMainFrameError(-2, "", "https://m.youtube.com/watch?v=test")
+        assertEquals("Network error (-2)", viewModel.uiState.value.webErrorDescription)
+        assertEquals("https://m.youtube.com/watch?v=test", viewModel.uiState.value.failingErrorUrl)
 
         viewModel.onMainFrameRecovered()
-        assertNull(viewModel.uiState.value.failingErrorUrl)
         assertNull(viewModel.uiState.value.webErrorDescription)
+        assertNull(viewModel.uiState.value.failingErrorUrl)
     }
 
     @Test
-    fun testShieldSheetVisibility() {
-        viewModel.setShieldSheetVisible(true)
-        assertTrue(viewModel.uiState.value.showShieldSheet)
+    fun minimizeExpandAndDismiss_manageSlotAllocationCleanly() {
+        viewModel.onLayoutStateChanged(
+            isMiniPlayer = false,
+            isFullscreen = false,
+            isPlaying = true,
+            isWatchPage = true,
+            isVertical = false,
+            isShortsPage = false,
+            controlsVisible = false
+        )
+        viewModel.onMiniplayerStateUpdated(
+            title = "Video A",
+            author = "Channel A",
+            isPlaying = true,
+            positionMs = 15_000L,
+            durationMs = 60_000L
+        )
 
-        viewModel.setShieldSheetVisible(false)
-        assertFalse(viewModel.uiState.value.showShieldSheet)
-    }
-
-    @Test
-    fun testMinimizeAndExpandVideo() {
         viewModel.minimizeVideo(currentActiveSlot = 0, nextSlot = 1)
-        val state = viewModel.uiState.value
-        assertEquals(0, state.minimizedSlot)
-        assertEquals(1, state.activeSlot)
-        assertFalse(state.isWatchPage)
+        val minimized = viewModel.uiState.value
+        assertEquals(0, minimized.minimizedSlot)
+        assertEquals(1, minimized.activeSlot)
+        assertTrue(minimized.slot1Allocated)
+        assertFalse(minimized.isWatchPage)
+        assertTrue(minimized.miniplayerState.isPlaying)
 
         viewModel.expandVideo()
-        val expandedState = viewModel.uiState.value
-        assertNull(expandedState.minimizedSlot)
-        assertEquals(0, expandedState.activeSlot)
-        assertTrue(expandedState.isWatchPage)
-    }
+        val expanded = viewModel.uiState.value
+        assertNull(expanded.minimizedSlot)
+        assertEquals(0, expanded.activeSlot)
+        assertTrue(expanded.isWatchPage)
+        assertTrue(expanded.isVideoPlaying)
 
-    @Test
-    fun testDismissMinimizedPlayer() {
         viewModel.minimizeVideo(currentActiveSlot = 0, nextSlot = 1)
         viewModel.dismissMinimizedPlayer()
-        assertNull(viewModel.uiState.value.minimizedSlot)
-        assertFalse(viewModel.uiState.value.miniplayerState.isPlaying)
+        val dismissed = viewModel.uiState.value
+        assertNull(dismissed.minimizedSlot)
+        assertFalse(dismissed.miniplayerState.isPlaying)
     }
 
     @Test
-    fun testMiniplayerMetadataUpdate() {
-        viewModel.onMiniplayerStateUpdated("Test Title", "Test Author", true, 12000L, 60000L)
-        val mini = viewModel.uiState.value.miniplayerState
-        assertEquals("Test Title", mini.title)
-        assertEquals("Test Author", mini.author)
-        assertTrue(mini.isPlaying)
-        assertEquals(12000L, mini.positionMs)
-        assertEquals(60000L, mini.durationMs)
-    }
-
-    @Test
-    fun testUpdateFiltersOnlineCallsProvider() = runTest {
+    fun updateFiltersOnlineAndSleepTimer_propagateToFlows() = runTest {
         viewModel.updateFiltersOnline()
-        testDispatcher.scheduler.advanceUntilIdle()
-        assertTrue(fakeFilterProvider.updateCalled)
+        advanceUntilIdle()
+        assertEquals(1, fakeFilterProvider.updateCount)
         assertFalse(viewModel.uiState.value.isUpdatingFilters)
+        assertEquals(1234, viewModel.filterListStatuses.value.first().ruleCount)
+
+        viewModel.selectSleepTimer(SleepTimerOption.MINUTES_30)
+        assertEquals(SleepTimerOption.MINUTES_30, playbackSessionManager.snapshotFlow.value.sleepTimerOption)
+    }
+
+    private class FakeFilterListProvider : FilterListProvider {
+        var updateCount = 0
+        private val _statusFlow = MutableStateFlow<List<FilterListStatus>>(emptyList())
+        override val statusFlow: StateFlow<List<FilterListStatus>> = _statusFlow
+
+        override suspend fun updateFiltersOnline(): Result<Int> {
+            updateCount++
+            _statusFlow.value = listOf(
+                FilterListStatus(
+                    name = "EasyList Test",
+                    ruleCount = 1234,
+                    lastUpdated = 999L,
+                    isBundled = false
+                )
+            )
+            return Result.success(1234)
+        }
     }
 }

@@ -12,6 +12,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
+import java.util.Properties
 import java.util.concurrent.TimeUnit
 
 data class FilterListStatus(
@@ -30,12 +31,12 @@ interface FilterListProvider {
 
 class FilterListManager(
     private val context: Context,
-    private val engine: AdBlockEngine
-) : FilterListProvider {
-    private val okHttpClient = OkHttpClient.Builder()
+    private val engine: AdBlockEngine,
+    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
+) : FilterListProvider {
 
     private val filtersDir = File(context.filesDir, "filters").apply { mkdirs() }
 
@@ -46,10 +47,7 @@ class FilterListManager(
         engine.clearRules()
         val statuses = mutableListOf<FilterListStatus>()
 
-        // 1. Protected Bundled YouTube Shields Core Filter List (never overwritten)
-        val ytRulesCount = loadBundledFilterList(
-            assetPath = "filters/easylist_youtube.txt"
-        )
+        val ytRulesCount = loadBundledFilterList("filters/easylist_youtube.txt")
         statuses.add(
             FilterListStatus(
                 name = "A/F YouTube Core Filters",
@@ -59,10 +57,7 @@ class FilterListManager(
             )
         )
 
-        // 2. Protected Bundled Privacy & Trackers List
-        val trackerRulesCount = loadBundledFilterList(
-            assetPath = "filters/easyprivacy_trackers.txt"
-        )
+        val trackerRulesCount = loadBundledFilterList("filters/easyprivacy_trackers.txt")
         statuses.add(
             FilterListStatus(
                 name = "EasyPrivacy Trackers",
@@ -72,7 +67,6 @@ class FilterListManager(
             )
         )
 
-        // 3. Optional Community Filter Extension (downloaded online without replacing bundled lists)
         val extraFile = File(filtersDir, COMMUNITY_EXTRA_FILE)
         if (extraFile.exists() && extraFile.length() > 0) {
             val checksum = calculateSha256(extraFile)
@@ -95,9 +89,7 @@ class FilterListManager(
         val rules = context.assets.open(assetPath).use { stream ->
             FilterListParser.parse(stream)
         }
-        for (rule in rules) {
-            engine.addRule(rule)
-        }
+        rules.forEach(engine::addRule)
         return rules.size
     }
 
@@ -105,9 +97,7 @@ class FilterListManager(
         val rules = FileInputStream(file).use { stream ->
             FilterListParser.parse(stream)
         }
-        for (rule in rules) {
-            engine.addRule(rule)
-        }
+        rules.forEach(engine::addRule)
         return rules.size
     }
 
@@ -115,35 +105,58 @@ class FilterListManager(
         val current = _statusFlow.value.toMutableList()
         _statusFlow.value = current.map { it.copy(isUpdating = true) }
 
+        val destFile = File(filtersDir, COMMUNITY_EXTRA_FILE)
+        val metaFile = File(filtersDir, COMMUNITY_META_FILE)
+        val metaProps = Properties().apply {
+            if (metaFile.exists()) {
+                runCatching { metaFile.inputStream().use(::load) }
+            }
+        }
+
         var remoteSucceeded = false
         var errorCause: Throwable? = null
         try {
-            val remoteUrl = "https://raw.githubusercontent.com/easylist/easylist/master/easylist/easylist_general_block.txt"
-            val request = Request.Builder()
-                .url(remoteUrl)
-                .addHeader("User-Agent", "AFYouTube-Android/1.0")
-                .build()
+            val requestBuilder = Request.Builder()
+                .url(COMMUNITY_FILTER_URL)
+                .addHeader("User-Agent", "AFYouTube-Android/2.0")
 
-            okHttpClient.newCall(request).execute().use { response ->
-                if (response.isSuccessful) {
-                    val body = response.body?.byteStream()
-                    if (body != null) {
-                        val tempFile = File(filtersDir, "easylist_download.tmp")
-                        tempFile.outputStream().use { out -> body.copyTo(out) }
+            if (destFile.exists() && destFile.length() > 0) {
+                metaProps.getProperty(KEY_ETAG)?.takeIf { it.isNotBlank() }?.let {
+                    requestBuilder.addHeader("If-None-Match", it)
+                }
+                metaProps.getProperty(KEY_LAST_MODIFIED)?.takeIf { it.isNotBlank() }?.let {
+                    requestBuilder.addHeader("If-Modified-Since", it)
+                }
+            }
 
-                        // Verify integrity: non-empty, structural validity, and reasonable rule count
-                        if (tempFile.length() > 1000 && isValidFilterFile(tempFile)) {
-                            val destFile = File(filtersDir, COMMUNITY_EXTRA_FILE)
-                            if (destFile.exists()) destFile.delete()
-                            tempFile.renameTo(destFile)
-                            remoteSucceeded = true
-                        } else {
-                            tempFile.delete()
-                            errorCause = IllegalArgumentException("Downloaded filter file failed integrity validation")
+            okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+                when {
+                    response.code == 304 -> {
+                        destFile.setLastModified(System.currentTimeMillis())
+                        remoteSucceeded = true
+                    }
+                    response.isSuccessful -> {
+                        val body = response.body?.byteStream()
+                        if (body != null) {
+                            val tempFile = File(filtersDir, "easylist_download.tmp")
+                            tempFile.outputStream().use { out -> body.copyTo(out) }
+
+                            if (tempFile.length() > 1000 && isValidFilterFile(tempFile)) {
+                                if (destFile.exists()) destFile.delete()
+                                tempFile.renameTo(destFile)
+                                response.header("ETag")?.let { metaProps.setProperty(KEY_ETAG, it) }
+                                response.header("Last-Modified")?.let { metaProps.setProperty(KEY_LAST_MODIFIED, it) }
+                                metaFile.outputStream().use { out -> metaProps.store(out, null) }
+                                remoteSucceeded = true
+                            } else {
+                                tempFile.delete()
+                                errorCause = IllegalArgumentException("Downloaded filter list failed validation")
+                            }
                         }
                     }
-                } else {
-                    errorCause = IllegalStateException("HTTP ${response.code}")
+                    else -> {
+                        errorCause = IllegalStateException("HTTP ${response.code}")
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -187,7 +200,12 @@ class FilterListManager(
     }
 
     companion object {
+        private const val COMMUNITY_FILTER_URL =
+            "https://raw.githubusercontent.com/easylist/easylist/master/easylist/easylist_general_block.txt"
         private const val COMMUNITY_EXTRA_FILE = "easylist_community_extra.txt"
+        private const val COMMUNITY_META_FILE = "easylist_community_extra.meta"
+        private const val KEY_ETAG = "etag"
+        private const val KEY_LAST_MODIFIED = "last_modified"
         private const val MIN_VALID_RULES = 20
     }
 }

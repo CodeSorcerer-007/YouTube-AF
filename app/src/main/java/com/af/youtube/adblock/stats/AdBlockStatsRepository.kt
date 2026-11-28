@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 class AdBlockStatsRepository {
@@ -15,6 +16,7 @@ class AdBlockStatsRepository {
     private val _totalBlockedAds = AtomicLong(0)
     private val _totalBlockedTrackers = AtomicLong(0)
     private val _totalSponsorsSkipped = AtomicLong(0)
+    private val sponsorMillisSaved = AtomicLong(0)
 
     private val _requestsEvaluatedFlow = MutableStateFlow(0L)
     val requestsEvaluatedFlow: StateFlow<Long> = _requestsEvaluatedFlow.asStateFlow()
@@ -28,12 +30,13 @@ class AdBlockStatsRepository {
     private val _sponsorsSkippedFlow = MutableStateFlow(0L)
     val sponsorsSkippedFlow: StateFlow<Long> = _sponsorsSkippedFlow.asStateFlow()
 
+    private val _sponsorSecondsSavedFlow = MutableStateFlow(0L)
+    val sponsorSecondsSavedFlow: StateFlow<Long> = _sponsorSecondsSavedFlow.asStateFlow()
+
     private val _recentBlockedFlow = MutableStateFlow<List<BlockedRequest>>(emptyList())
     val recentBlockedFlow: StateFlow<List<BlockedRequest>> = _recentBlockedFlow.asStateFlow()
 
-    private val _domainBlockedCounts = ConcurrentHashMap<String, Int>()
-    private val _domainCountsFlow = MutableStateFlow<Map<String, Int>>(emptyMap())
-    val domainCountsFlow: StateFlow<Map<String, Int>> = _domainCountsFlow.asStateFlow()
+    private val _domainBlockedCounts = ConcurrentHashMap<String, AtomicInteger>()
 
     fun recordRequestEvaluated() {
         val total = _totalRequests.incrementAndGet()
@@ -49,32 +52,42 @@ class AdBlockStatsRepository {
     ) {
         when (category) {
             BlockCategory.TRACKER_TELEMETRY -> {
-                val count = _totalBlockedTrackers.incrementAndGet()
-                _trackersBlockedFlow.value = count
+                _trackersBlockedFlow.value = _totalBlockedTrackers.incrementAndGet()
             }
             else -> {
-                val count = _totalBlockedAds.incrementAndGet()
-                _adsBlockedFlow.value = count
+                _adsBlockedFlow.value = _totalBlockedAds.incrementAndGet()
             }
         }
 
-        _domainBlockedCounts.compute(domain) { _, count -> (count ?: 0) + 1 }
-        _domainCountsFlow.value = HashMap(_domainBlockedCounts)
+        _domainBlockedCounts.computeIfAbsent(domain) { AtomicInteger(0) }.incrementAndGet()
 
-        val item = BlockedRequest(
-            url = url,
-            domain = domain,
-            resourceType = resourceType,
-            matchedRule = rule,
-            category = category
-        )
-
+        val now = System.currentTimeMillis()
         _recentBlockedFlow.update { current ->
-            buildList(minOf(current.size + 1, MAX_RECENT_HISTORY)) {
-                add(item)
-                val limit = minOf(current.size, MAX_RECENT_HISTORY - 1)
-                for (i in 0 until limit) {
-                    add(current[i])
+            val first = current.firstOrNull()
+            // Collapse consecutive duplicate domain+rule blocks cleanly instead of flooding the log UI
+            if (first != null && first.domain == domain && first.matchedRule == rule && first.category == category) {
+                buildList(current.size) {
+                    add(first.copy(hitCount = first.hitCount + 1, timestamp = now))
+                    for (i in 1 until current.size) {
+                        add(current[i])
+                    }
+                }
+            } else {
+                val item = BlockedRequest(
+                    url = url,
+                    domain = domain,
+                    resourceType = resourceType,
+                    matchedRule = rule,
+                    category = category,
+                    hitCount = 1,
+                    timestamp = now
+                )
+                buildList(minOf(current.size + 1, MAX_RECENT_HISTORY)) {
+                    add(item)
+                    val limit = minOf(current.size, MAX_RECENT_HISTORY - 1)
+                    for (i in 0 until limit) {
+                        add(current[i])
+                    }
                 }
             }
         }
@@ -83,10 +96,18 @@ class AdBlockStatsRepository {
     fun recordSponsorSkipped(category: String, durationSec: Float) {
         val total = _totalSponsorsSkipped.incrementAndGet()
         _sponsorsSkippedFlow.value = total
+        val addedMs = (durationSec.coerceAtLeast(0f) * 1000f).toLong()
+        if (addedMs > 0L) {
+            val totalMs = sponsorMillisSaved.addAndGet(addedMs)
+            _sponsorSecondsSavedFlow.value = (totalMs / 1000L)
+        }
     }
 
-    companion object {
-        private const val MAX_RECENT_HISTORY = 40
+    fun topBlockedDomains(limit: Int = 5): Map<String, Int> {
+        return _domainBlockedCounts.entries
+            .sortedByDescending { it.value.get() }
+            .take(limit)
+            .associate { it.key to it.value.get() }
     }
 
     fun clearStats() {
@@ -94,12 +115,17 @@ class AdBlockStatsRepository {
         _totalBlockedAds.set(0)
         _totalBlockedTrackers.set(0)
         _totalSponsorsSkipped.set(0)
+        sponsorMillisSaved.set(0)
         _requestsEvaluatedFlow.value = 0L
         _adsBlockedFlow.value = 0L
         _trackersBlockedFlow.value = 0L
         _sponsorsSkippedFlow.value = 0L
+        _sponsorSecondsSavedFlow.value = 0L
         _recentBlockedFlow.value = emptyList()
         _domainBlockedCounts.clear()
-        _domainCountsFlow.value = emptyMap()
+    }
+
+    companion object {
+        private const val MAX_RECENT_HISTORY = 40
     }
 }

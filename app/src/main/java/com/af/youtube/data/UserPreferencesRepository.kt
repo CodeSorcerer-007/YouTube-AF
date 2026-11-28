@@ -5,6 +5,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -30,12 +32,18 @@ data class AppPreferences(
     val adBlockEnabled: Boolean = true,
     val cosmeticFilterEnabled: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.OLED_DARK,
+    val dynamicColorEnabled: Boolean = false,
     val autoFullscreenLandscape: Boolean = true,
     val desktopMode: Boolean = false,
     val fullscreenExtendedMode: Boolean = false,
     val sponsorBlockEnabled: Boolean = true,
     val hapticFeedbackEnabled: Boolean = true,
-    val videoQuality: VideoQualityPreference = VideoQualityPreference.HIGHRES
+    val gestureControlsEnabled: Boolean = true,
+    val defaultPlaybackSpeed: Float = 1.0f,
+    val videoQuality: VideoQualityPreference = VideoQualityPreference.HIGHRES,
+    val lastVideoUrl: String? = null,
+    val lastVideoTitle: String? = null,
+    val lastVideoPositionMs: Long = 0L
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -44,12 +52,18 @@ class UserPreferencesRepository(private val context: Context) {
         val AD_BLOCK_ENABLED = booleanPreferencesKey("ad_block_enabled")
         val COSMETIC_FILTER_ENABLED = booleanPreferencesKey("cosmetic_filter_enabled")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
         val AUTO_FULLSCREEN_LANDSCAPE = booleanPreferencesKey("auto_fullscreen_landscape")
         val DESKTOP_MODE = booleanPreferencesKey("desktop_mode")
         val FULLSCREEN_EXTENDED_MODE = booleanPreferencesKey("fullscreen_extended_mode")
         val SPONSOR_BLOCK_ENABLED = booleanPreferencesKey("sponsor_block_enabled")
         val HAPTIC_FEEDBACK_ENABLED = booleanPreferencesKey("haptic_feedback_enabled")
+        val GESTURE_CONTROLS_ENABLED = booleanPreferencesKey("gesture_controls_enabled")
+        val DEFAULT_PLAYBACK_SPEED = floatPreferencesKey("default_playback_speed")
         val VIDEO_QUALITY = stringPreferencesKey("video_quality")
+        val LAST_VIDEO_URL = stringPreferencesKey("last_video_url")
+        val LAST_VIDEO_TITLE = stringPreferencesKey("last_video_title")
+        val LAST_VIDEO_POSITION_MS = longPreferencesKey("last_video_position_ms")
     }
 
     val adBlockEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
@@ -60,121 +74,87 @@ class UserPreferencesRepository(private val context: Context) {
         preferences[PreferencesKeys.COSMETIC_FILTER_ENABLED] ?: true
     }
 
-    val themeMode: Flow<AppThemeMode> = context.dataStore.data.map { preferences ->
-        val raw = preferences[PreferencesKeys.THEME_MODE] ?: AppThemeMode.OLED_DARK.name
-        try {
-            AppThemeMode.valueOf(raw)
-        } catch (e: Exception) {
-            AppThemeMode.OLED_DARK
-        }
-    }
-
-    val autoFullscreenLandscape: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[PreferencesKeys.AUTO_FULLSCREEN_LANDSCAPE] ?: true
-    }
-
-    val desktopMode: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[PreferencesKeys.DESKTOP_MODE] ?: false
-    }
-
-    val fullscreenExtendedMode: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[PreferencesKeys.FULLSCREEN_EXTENDED_MODE] ?: false
-    }
-
-    val sponsorBlockEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[PreferencesKeys.SPONSOR_BLOCK_ENABLED] ?: true
-    }
-
-    val hapticFeedbackEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] ?: true
-    }
-
-    val videoQuality: Flow<VideoQualityPreference> = context.dataStore.data.map { preferences ->
-        val raw = preferences[PreferencesKeys.VIDEO_QUALITY] ?: VideoQualityPreference.HIGHRES.name
-        try {
-            VideoQualityPreference.valueOf(raw)
-        } catch (e: Exception) {
-            VideoQualityPreference.HIGHRES
-        }
-    }
-
     val appPreferences: Flow<AppPreferences> = context.dataStore.data.map { preferences ->
         val themeRaw = preferences[PreferencesKeys.THEME_MODE] ?: AppThemeMode.OLED_DARK.name
-        val theme = try {
-            AppThemeMode.valueOf(themeRaw)
-        } catch (e: Exception) {
-            AppThemeMode.OLED_DARK
-        }
+        val theme = runCatching { AppThemeMode.valueOf(themeRaw) }.getOrDefault(AppThemeMode.OLED_DARK)
         val qualityRaw = preferences[PreferencesKeys.VIDEO_QUALITY] ?: VideoQualityPreference.HIGHRES.name
-        val quality = try {
-            VideoQualityPreference.valueOf(qualityRaw)
-        } catch (e: Exception) {
-            VideoQualityPreference.HIGHRES
-        }
+        val quality = runCatching { VideoQualityPreference.valueOf(qualityRaw) }.getOrDefault(VideoQualityPreference.HIGHRES)
+
         AppPreferences(
             adBlockEnabled = preferences[PreferencesKeys.AD_BLOCK_ENABLED] ?: true,
             cosmeticFilterEnabled = preferences[PreferencesKeys.COSMETIC_FILTER_ENABLED] ?: true,
             themeMode = theme,
+            dynamicColorEnabled = preferences[PreferencesKeys.DYNAMIC_COLOR_ENABLED] ?: false,
             autoFullscreenLandscape = preferences[PreferencesKeys.AUTO_FULLSCREEN_LANDSCAPE] ?: true,
             desktopMode = preferences[PreferencesKeys.DESKTOP_MODE] ?: false,
             fullscreenExtendedMode = preferences[PreferencesKeys.FULLSCREEN_EXTENDED_MODE] ?: false,
             sponsorBlockEnabled = preferences[PreferencesKeys.SPONSOR_BLOCK_ENABLED] ?: true,
             hapticFeedbackEnabled = preferences[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] ?: true,
-            videoQuality = quality
+            gestureControlsEnabled = preferences[PreferencesKeys.GESTURE_CONTROLS_ENABLED] ?: true,
+            defaultPlaybackSpeed = (preferences[PreferencesKeys.DEFAULT_PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.25f, 3.0f),
+            videoQuality = quality,
+            lastVideoUrl = preferences[PreferencesKeys.LAST_VIDEO_URL],
+            lastVideoTitle = preferences[PreferencesKeys.LAST_VIDEO_TITLE],
+            lastVideoPositionMs = preferences[PreferencesKeys.LAST_VIDEO_POSITION_MS] ?: 0L
         )
     }
 
     suspend fun setAdBlockEnabled(enabled: Boolean) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.AD_BLOCK_ENABLED] = enabled
-        }
+        context.dataStore.edit { it[PreferencesKeys.AD_BLOCK_ENABLED] = enabled }
     }
 
     suspend fun setCosmeticFilterEnabled(enabled: Boolean) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.COSMETIC_FILTER_ENABLED] = enabled
-        }
+        context.dataStore.edit { it[PreferencesKeys.COSMETIC_FILTER_ENABLED] = enabled }
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.THEME_MODE] = mode.name
-        }
+        context.dataStore.edit { it[PreferencesKeys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setDynamicColorEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.DYNAMIC_COLOR_ENABLED] = enabled }
     }
 
     suspend fun setAutoFullscreenLandscape(enabled: Boolean) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.AUTO_FULLSCREEN_LANDSCAPE] = enabled
-        }
+        context.dataStore.edit { it[PreferencesKeys.AUTO_FULLSCREEN_LANDSCAPE] = enabled }
     }
 
     suspend fun setDesktopMode(enabled: Boolean) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.DESKTOP_MODE] = enabled
-        }
+        context.dataStore.edit { it[PreferencesKeys.DESKTOP_MODE] = enabled }
     }
 
     suspend fun setFullscreenExtendedMode(enabled: Boolean) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.FULLSCREEN_EXTENDED_MODE] = enabled
-        }
+        context.dataStore.edit { it[PreferencesKeys.FULLSCREEN_EXTENDED_MODE] = enabled }
     }
 
     suspend fun setSponsorBlockEnabled(enabled: Boolean) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.SPONSOR_BLOCK_ENABLED] = enabled
-        }
+        context.dataStore.edit { it[PreferencesKeys.SPONSOR_BLOCK_ENABLED] = enabled }
     }
 
     suspend fun setHapticFeedbackEnabled(enabled: Boolean) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] = enabled
-        }
+        context.dataStore.edit { it[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] = enabled }
+    }
+
+    suspend fun setGestureControlsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[PreferencesKeys.GESTURE_CONTROLS_ENABLED] = enabled }
+    }
+
+    suspend fun setDefaultPlaybackSpeed(speed: Float) {
+        context.dataStore.edit { it[PreferencesKeys.DEFAULT_PLAYBACK_SPEED] = speed.coerceIn(0.25f, 3.0f) }
     }
 
     suspend fun setVideoQuality(quality: VideoQualityPreference) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.VIDEO_QUALITY] = quality.name
+        context.dataStore.edit { it[PreferencesKeys.VIDEO_QUALITY] = quality.name }
+    }
+
+    suspend fun saveLastPlayback(url: String, title: String, positionMs: Long) {
+        if (url.isBlank() || !url.contains("/watch")) return
+        context.dataStore.edit { prefs ->
+            prefs[PreferencesKeys.LAST_VIDEO_URL] = url
+            if (title.isNotBlank()) {
+                prefs[PreferencesKeys.LAST_VIDEO_TITLE] = title
+            }
+            prefs[PreferencesKeys.LAST_VIDEO_POSITION_MS] = positionMs.coerceAtLeast(0L)
         }
     }
 }

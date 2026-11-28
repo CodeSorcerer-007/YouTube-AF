@@ -1,12 +1,16 @@
 package com.af.youtube.ui.viewmodel
 
+import android.graphics.Rect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.af.youtube.adblock.filter.FilterListProvider
 import com.af.youtube.adblock.filter.FilterListStatus
-import com.af.youtube.adblock.stats.AdBlockStatsRepository
 import com.af.youtube.adblock.model.BlockedRequest
+import com.af.youtube.adblock.stats.AdBlockStatsRepository
+import com.af.youtube.playback.PlaybackSessionManager
+import com.af.youtube.playback.PlaybackSnapshot
+import com.af.youtube.playback.SleepTimerOption
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,12 +29,14 @@ data class MiniplayerState(
 
 data class MainUiState(
     val webProgress: Int = 0,
-    val isInitialLoading: Boolean = true,
     val webErrorDescription: String? = null,
     val failingErrorUrl: String? = null,
     val activeSlot: Int = 0,
     val minimizedSlot: Int? = null,
+    val slot0Allocated: Boolean = true,
+    val slot1Allocated: Boolean = false,
     val showShieldSheet: Boolean = false,
+    val showPlaybackOptionsSheet: Boolean = false,
     val isUpdatingFilters: Boolean = false,
     val miniplayerState: MiniplayerState = MiniplayerState(),
     val isWatchPage: Boolean = false,
@@ -39,13 +45,18 @@ data class MainUiState(
     val isVerticalVideo: Boolean = false,
     val isMiniPlayer: Boolean = false,
     val isHtml5Fullscreen: Boolean = false,
-    val showFullscreenPill: Boolean = true,
-    val userManuallyExitedFullscreen: Boolean = false
+    val controlsVisible: Boolean = false,
+    val showFullscreenPill: Boolean = false,
+    val userManuallyExitedFullscreen: Boolean = false,
+    val canGoBack: Boolean = false,
+    val bottomNavHeightDp: Float = 56f,
+    val playerRect: Rect? = null
 )
 
 class MainViewModel(
     private val filterProvider: FilterListProvider,
-    private val statsRepository: AdBlockStatsRepository
+    private val statsRepository: AdBlockStatsRepository,
+    private val playbackSessionManager: PlaybackSessionManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -60,6 +71,9 @@ class MainViewModel(
     val sponsorsSkippedCount: StateFlow<Long> = statsRepository.sponsorsSkippedFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
 
+    val sponsorSecondsSaved: StateFlow<Long> = statsRepository.sponsorSecondsSavedFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+
     val requestsEvaluatedCount: StateFlow<Long> = statsRepository.requestsEvaluatedFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
 
@@ -69,39 +83,43 @@ class MainViewModel(
     val filterListStatuses: StateFlow<List<FilterListStatus>> = filterProvider.statusFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val playbackSnapshot: StateFlow<PlaybackSnapshot> = playbackSessionManager.snapshotFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PlaybackSnapshot())
+
     fun onWebProgressChanged(progress: Int) {
-        _uiState.update { current ->
-            current.copy(
-                webProgress = progress,
-                isInitialLoading = if (progress >= 40) false else current.isInitialLoading
-            )
-        }
+        _uiState.update { it.copy(webProgress = progress) }
     }
 
     fun onMainFrameError(errorCode: Int, description: String, failingUrl: String) {
-        _uiState.update { current ->
-            current.copy(
+        _uiState.update {
+            it.copy(
                 failingErrorUrl = failingUrl,
-                webErrorDescription = description.ifBlank { "Network error ($errorCode) loading page" }
+                webErrorDescription = description.ifBlank { "Network error ($errorCode)" }
             )
         }
     }
 
     fun onMainFrameRecovered() {
-        _uiState.update { current ->
-            current.copy(
+        _uiState.update {
+            it.copy(
                 webErrorDescription = null,
                 failingErrorUrl = null
             )
         }
     }
 
-    fun setInitialLoadingComplete() {
-        _uiState.update { it.copy(isInitialLoading = false) }
+    fun setCanGoBack(canGoBack: Boolean) {
+        _uiState.update { current ->
+            if (current.canGoBack == canGoBack) current else current.copy(canGoBack = canGoBack)
+        }
     }
 
     fun setShieldSheetVisible(visible: Boolean) {
         _uiState.update { it.copy(showShieldSheet = visible) }
+    }
+
+    fun setPlaybackOptionsSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(showPlaybackOptionsSheet = visible) }
     }
 
     fun updateFiltersOnline() {
@@ -112,7 +130,13 @@ class MainViewModel(
         }
     }
 
-    fun onMiniplayerStateUpdated(title: String, author: String, isPlaying: Boolean, positionMs: Long, durationMs: Long) {
+    fun onMiniplayerStateUpdated(
+        title: String,
+        author: String,
+        isPlaying: Boolean,
+        positionMs: Long,
+        durationMs: Long
+    ) {
         _uiState.update { current ->
             current.copy(
                 miniplayerState = MiniplayerState(
@@ -126,13 +150,20 @@ class MainViewModel(
         }
     }
 
+    fun onMinimizedPlayingUpdated(isPlaying: Boolean) {
+        _uiState.update { current ->
+            current.copy(miniplayerState = current.miniplayerState.copy(isPlaying = isPlaying))
+        }
+    }
+
     fun onLayoutStateChanged(
         isMiniPlayer: Boolean,
         isFullscreen: Boolean,
         isPlaying: Boolean,
         isWatchPage: Boolean,
         isVertical: Boolean,
-        isShortsPage: Boolean
+        isShortsPage: Boolean,
+        controlsVisible: Boolean
     ) {
         _uiState.update { current ->
             current.copy(
@@ -141,8 +172,21 @@ class MainViewModel(
                 isVideoPlaying = isPlaying,
                 isWatchPage = isWatchPage,
                 isVerticalVideo = isVertical,
-                isShortsPage = isShortsPage
+                isShortsPage = isShortsPage,
+                controlsVisible = controlsVisible
             )
+        }
+    }
+
+    fun onBottomNavHeightChanged(heightDp: Float) {
+        _uiState.update { current ->
+            if (current.bottomNavHeightDp == heightDp) current else current.copy(bottomNavHeightDp = heightDp)
+        }
+    }
+
+    fun onPlayerRectChanged(rect: Rect?) {
+        _uiState.update { current ->
+            if (current.playerRect == rect) current else current.copy(playerRect = rect)
         }
     }
 
@@ -151,9 +195,12 @@ class MainViewModel(
             current.copy(
                 minimizedSlot = currentActiveSlot,
                 activeSlot = nextSlot,
+                slot0Allocated = current.slot0Allocated || nextSlot == 0,
+                slot1Allocated = current.slot1Allocated || nextSlot == 1,
                 isWatchPage = false,
                 isShortsPage = false,
                 isMiniPlayer = false,
+                miniplayerState = current.miniplayerState.copy(isPlaying = current.isVideoPlaying),
                 webErrorDescription = null
             )
         }
@@ -167,6 +214,7 @@ class MainViewModel(
                 activeSlot = mSlot,
                 isWatchPage = true,
                 isShortsPage = false,
+                isVideoPlaying = current.miniplayerState.isPlaying,
                 webErrorDescription = null
             )
         }
@@ -188,16 +236,21 @@ class MainViewModel(
     fun setUserManuallyExitedFullscreen(exited: Boolean) {
         _uiState.update { it.copy(userManuallyExitedFullscreen = exited) }
     }
+
+    fun selectSleepTimer(option: SleepTimerOption) {
+        playbackSessionManager.setSleepTimer(option)
+    }
 }
 
 class MainViewModelFactory(
     private val filterProvider: FilterListProvider,
-    private val statsRepository: AdBlockStatsRepository
+    private val statsRepository: AdBlockStatsRepository,
+    private val playbackSessionManager: PlaybackSessionManager
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(MainViewModel::class.java)) {
-            return MainViewModel(filterProvider, statsRepository) as T
+            return MainViewModel(filterProvider, statsRepository, playbackSessionManager) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

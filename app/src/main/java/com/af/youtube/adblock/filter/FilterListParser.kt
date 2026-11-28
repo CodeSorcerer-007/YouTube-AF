@@ -2,6 +2,7 @@ package com.af.youtube.adblock.filter
 
 import com.af.youtube.adblock.engine.UrlPatternMatcher
 import com.af.youtube.adblock.model.AdBlockRule
+import com.af.youtube.adblock.model.PartyScope
 import com.af.youtube.adblock.model.ResourceType
 import java.io.BufferedReader
 import java.io.InputStream
@@ -19,11 +20,7 @@ object FilterListParser {
                 if (trimmed.isEmpty() || trimmed.startsWith("!") || trimmed.startsWith("[")) {
                     continue
                 }
-
-                val rule = parseLine(trimmed)
-                if (rule != null) {
-                    rules.add(rule)
-                }
+                parseLine(trimmed)?.let(rules::add)
             }
         }
         return rules
@@ -35,47 +32,55 @@ object FilterListParser {
             return null
         }
 
-        // Cosmetic / Element Hiding rule (e.g. example.com##.ad-banner or ##.ad-slot)
-        // Skip exception rules (#@#, #@?#), procedural filters (#?#), snippets (#$#, #$?), or scriptlets (+js)
-        if (trimmed.contains("#@#") || trimmed.contains("#?#") || trimmed.contains("#@?#") ||
+        // Skip procedural/scriptlet/HTML filters that cannot be safely evaluated as pure CSS selectors
+        if (trimmed.contains("#?#") || trimmed.contains("#@?#") ||
             trimmed.contains("#$#") || trimmed.contains("#$?") || trimmed.contains("#@$") ||
             trimmed.contains("##+js") || trimmed.contains("#@#+js")
         ) {
             return null
         }
 
+        if (trimmed.contains("#@#")) {
+            return parseCosmetic(trimmed, delimiter = "#@#", isException = true)
+        }
         if (trimmed.contains("##")) {
-            val parts = trimmed.split("##", limit = 2)
-            val domainsPart = parts[0].trim()
-            val selector = parts[1].trim()
-            if (selector.isEmpty() || selector.startsWith("+js(")) return null
-
-            val domains = if (domainsPart.isEmpty()) {
-                emptySet()
-            } else {
-                domainsPart.split(',')
-                    .map { it.trim().lowercase(Locale.ROOT) }
-                    .filter { it.isNotEmpty() && !it.startsWith("~") }
-                    .toSet()
-            }
-            // If domainsPart was non-empty (e.g. only negated domains) and nothing remains, skip
-            if (domainsPart.isNotEmpty() && domains.isEmpty()) return null
-
-            return AdBlockRule.CosmeticRule(
-                raw = trimmed,
-                domains = domains,
-                selector = selector
-            )
+            return parseCosmetic(trimmed, delimiter = "##", isException = false)
         }
 
-        // Network Rules
+        return parseNetwork(trimmed)
+    }
+
+    private fun parseCosmetic(raw: String, delimiter: String, isException: Boolean): AdBlockRule.CosmeticRule? {
+        val parts = raw.split(delimiter, limit = 2)
+        val domainsPart = parts[0].trim()
+        val selector = parts[1].trim()
+        if (selector.isEmpty() || selector.startsWith("+js(")) return null
+
+        val domains = if (domainsPart.isEmpty()) {
+            emptySet()
+        } else {
+            domainsPart.split(',')
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() && !it.startsWith("~") }
+                .toSet()
+        }
+        if (domainsPart.isNotEmpty() && domains.isEmpty()) return null
+
+        return AdBlockRule.CosmeticRule(
+            raw = raw,
+            domains = domains,
+            selector = selector,
+            isException = isException
+        )
+    }
+
+    private fun parseNetwork(trimmed: String): AdBlockRule.NetworkRule? {
         var working = trimmed
         val isException = working.startsWith("@@")
         if (isException) {
             working = working.substring(2)
         }
 
-        // Check for ABP options ($script,image,domain=...)
         val optionIndex = working.indexOf('$')
         var optionsString: String? = null
         if (optionIndex != -1) {
@@ -86,32 +91,48 @@ object FilterListParser {
         var allowedResourceTypes: MutableSet<ResourceType>? = null
         var prohibitedDomains: MutableSet<String>? = null
         var applicableDomains: MutableSet<String>? = null
+        var partyScope = PartyScope.ANY
+        var isBadFilter = false
+        var removeParams: MutableSet<String>? = null
 
         if (!optionsString.isNullOrEmpty()) {
-            val opts = optionsString.split(',')
-            for (opt in opts) {
+            for (opt in optionsString.split(',')) {
                 val cleanOpt = opt.trim().lowercase(Locale.ROOT)
                 if (cleanOpt.isEmpty()) continue
-                if (cleanOpt.startsWith("domain=")) {
-                    val domainList = cleanOpt.substring(7).split('|')
-                    for (d in domainList) {
-                        if (d.startsWith("~")) {
-                            if (prohibitedDomains == null) prohibitedDomains = HashSet()
-                            prohibitedDomains.add(d.substring(1))
-                        } else {
-                            if (applicableDomains == null) applicableDomains = HashSet()
-                            applicableDomains.add(d)
+                when {
+                    cleanOpt.startsWith("domain=") -> {
+                        for (d in cleanOpt.substring(7).split('|')) {
+                            if (d.isBlank()) continue
+                            if (d.startsWith("~")) {
+                                (prohibitedDomains ?: HashSet<String>().also { prohibitedDomains = it }).add(d.substring(1))
+                            } else {
+                                (applicableDomains ?: HashSet<String>().also { applicableDomains = it }).add(d)
+                            }
                         }
                     }
-                } else {
-                    val type = ResourceType.fromAbpOption(cleanOpt)
-                    if (type != null) {
-                        if (allowedResourceTypes == null) allowedResourceTypes = HashSet()
-                        allowedResourceTypes.add(type)
-                    } else if (UNSUPPORTED_BLOCKING_OPTIONS.any { cleanOpt == it || cleanOpt.startsWith("$it=") } || cleanOpt.startsWith("~")) {
-                        // Skip rules containing unsupported behavioral modifiers (popup, badfilter, csp, redirect, ~third-party, etc.)
-                        // so we don't drop their scope and create false-positive blocks.
-                        return null
+                    cleanOpt == "third-party" || cleanOpt == "3p" -> {
+                        partyScope = PartyScope.THIRD_PARTY
+                    }
+                    cleanOpt == "~third-party" || cleanOpt == "~3p" || cleanOpt == "first-party" || cleanOpt == "1p" -> {
+                        partyScope = PartyScope.FIRST_PARTY
+                    }
+                    cleanOpt == "badfilter" -> {
+                        isBadFilter = true
+                    }
+                    cleanOpt.startsWith("removeparam=") -> {
+                        val param = opt.trim().substringAfter("=", "").trim()
+                        if (param.isEmpty() || param.startsWith("/") || param.startsWith("~")) return null
+                        (removeParams ?: HashSet<String>().also { removeParams = it }).add(param)
+                    }
+                    else -> {
+                        val type = ResourceType.fromAbpOption(cleanOpt)
+                        if (type != null) {
+                            (allowedResourceTypes ?: HashSet<ResourceType>().also { allowedResourceTypes = it }).add(type)
+                        } else if (UNSUPPORTED_BLOCKING_OPTIONS.any { cleanOpt == it || cleanOpt.startsWith("$it=") } ||
+                            cleanOpt.startsWith("~")
+                        ) {
+                            return null
+                        }
                     }
                 }
             }
@@ -121,7 +142,6 @@ object FilterListParser {
         var domainTarget: String? = null
         if (isDomainAnchor) {
             val rawTarget = working.substring(2)
-            // A domainTarget for Trie-level whole-domain blocking is ONLY valid if there is NO path component!
             val slashIdx = rawTarget.indexOf('/')
             if (slashIdx == -1) {
                 val endIdx = rawTarget.indexOfAny(charArrayOf('^', ':', '?'))
@@ -144,7 +164,10 @@ object FilterListParser {
             compiledRegex = compiledRegex,
             allowedResourceTypes = allowedResourceTypes,
             prohibitedDomains = prohibitedDomains,
-            applicableDomains = applicableDomains
+            applicableDomains = applicableDomains,
+            partyScope = partyScope,
+            isBadFilter = isBadFilter,
+            removeParams = removeParams
         )
     }
 
@@ -154,17 +177,11 @@ object FilterListParser {
         "elemhide",
         "generichide",
         "genericblock",
-        "third-party",
-        "3p",
-        "first-party",
-        "1p",
         "csp",
         "redirect",
         "redirect-rule",
         "rewrite",
         "replace",
-        "removeparam",
-        "badfilter",
         "webrtc",
         "websocket",
         "header",

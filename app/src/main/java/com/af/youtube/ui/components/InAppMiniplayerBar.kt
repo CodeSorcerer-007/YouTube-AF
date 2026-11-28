@@ -36,28 +36,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.af.youtube.ui.theme.AccentCrimson
-import com.af.youtube.ui.theme.DarkBorder
-import com.af.youtube.ui.theme.LightBorder
+import com.af.youtube.R
+import com.af.youtube.ui.theme.LocalAFSemanticColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * Computes coordinated drag-fade opacity for the docked miniplayer card and its live video slot.
- */
 fun computeMiniplayerAlpha(offsetX: Float, offsetY: Float, dismissXPx: Float, dismissYPx: Float): Float {
     return (1f -
         (abs(offsetX) / (dismissXPx * 1.4f)).coerceIn(0f, 0.55f) -
@@ -65,10 +66,6 @@ fun computeMiniplayerAlpha(offsetX: Float, offsetY: Float, dismissXPx: Float, di
         ).coerceIn(0.35f, 1f)
 }
 
-/**
- * Shared vertical/horizontal swipe gesture modifier allowing swipe-up expand and swipe-away dismiss
- * across both the live video thumbnail overlay and the miniplayer card body.
- */
 fun Modifier.miniplayerDragGesture(
     key: Any?,
     offsetX: Animatable<Float, AnimationVector1D>,
@@ -105,8 +102,8 @@ fun Modifier.miniplayerDragGesture(
                         onDismiss()
                     }
                     else -> {
-                        launch { offsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow)) }
-                        launch { offsetY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow)) }
+                        launch { offsetX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)) }
+                        launch { offsetY.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)) }
                     }
                 }
             }
@@ -120,10 +117,6 @@ fun Modifier.miniplayerDragGesture(
     )
 }
 
-/**
- * YouTube-style in-app docked miniplayer shell paired with a zero-reparenting live WebView viewport.
- * Supports tap or upward swipe to expand, and horizontal/downward swipe or Close button to dismiss.
- */
 @Composable
 fun InAppMiniplayerBar(
     dragKey: Any?,
@@ -135,7 +128,7 @@ fun InAppMiniplayerBar(
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
-    isDarkAppearance: Boolean,
+    bottomDockPadding: Dp,
     onCutoutPositioned: (IntOffset) -> Unit,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -143,8 +136,11 @@ fun InAppMiniplayerBar(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val cardBg = if (isDarkAppearance) Color(0xFF141824) else Color(0xFFFFFFFF)
-    val cardBorder = if (isDarkAppearance) DarkBorder else LightBorder
+    val semanticColors = LocalAFSemanticColors.current
+    val haptic = LocalHapticFeedback.current
+
+    val cardBg = MaterialTheme.colorScheme.surfaceVariant
+    val cardBorder = semanticColors.hairline
     val progressFraction = if (durationMs > 0L) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
@@ -154,16 +150,18 @@ fun InAppMiniplayerBar(
     val dismissXPx = with(density) { 96.dp.toPx() }
     val fadeAlpha = computeMiniplayerAlpha(offsetX.value, offsetY.value, dismissXPx, dismissYPx)
 
+    val expandCd = stringResource(R.string.miniplayer_expand_cd)
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = cardBg,
-        border = BorderStroke(1.dp, cardBorder),
-        shadowElevation = 10.dp,
+        border = BorderStroke(0.8.dp, cardBorder),
+        shadowElevation = 8.dp,
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(horizontal = 10.dp)
-            .padding(bottom = 58.dp)
+            .padding(bottom = bottomDockPadding)
             .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
             .graphicsLayer { alpha = fadeAlpha }
             .miniplayerDragGesture(
@@ -185,7 +183,6 @@ fun InAppMiniplayerBar(
                     .fillMaxWidth()
                     .height(72.dp)
             ) {
-                // Dark video backing slot beneath the live zero-reparenting WebView overlay
                 Box(
                     modifier = Modifier
                         .size(width = 128.dp, height = 72.dp)
@@ -201,21 +198,26 @@ fun InAppMiniplayerBar(
                         }
                 )
 
-                // Video Title + Channel Metadata (tap anywhere to expand)
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
-                        .semantics { contentDescription = "Expand miniplayer" }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = expandCd
+                        }
                         .clickable(
-                            onClickLabel = "Expand miniplayer",
-                            onClick = onExpand
+                            onClickLabel = expandCd,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onExpand()
+                            }
                         )
                         .padding(horizontal = 10.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = title.ifBlank { "Now Playing" },
-                        fontSize = 13.sp,
+                        text = title.ifBlank { stringResource(R.string.miniplayer_now_playing) },
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -223,34 +225,41 @@ fun InAppMiniplayerBar(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = author.ifBlank { "Swipe up or tap to expand" },
-                        fontSize = 11.sp,
+                        text = author.ifBlank { stringResource(R.string.miniplayer_expand_hint) },
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                // Accessible 48dp Play/Pause & Close IconButtons
                 IconButton(
-                    onClick = onTogglePlayPause,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTogglePlayPause()
+                    },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause miniplayer" else "Play miniplayer",
+                        contentDescription = stringResource(
+                            if (isPlaying) R.string.miniplayer_pause_cd else R.string.miniplayer_play_cd
+                        ),
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(24.dp)
                     )
                 }
 
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDismiss()
+                    },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Close miniplayer",
+                        contentDescription = stringResource(R.string.miniplayer_close_cd),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
@@ -259,7 +268,6 @@ fun InAppMiniplayerBar(
                 Spacer(modifier = Modifier.width(2.dp))
             }
 
-            // Live Playback Progress Track
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -270,17 +278,13 @@ fun InAppMiniplayerBar(
                     modifier = Modifier
                         .fillMaxWidth(progressFraction)
                         .height(2.5.dp)
-                        .background(AccentCrimson)
+                        .background(semanticColors.crimson)
                 )
             }
         }
     }
 }
 
-/**
- * Interactive top overlay sitting directly above the live 16:9 WebView thumbnail cutout so taps
- * and swipe-up/swipe-away gestures work identically across the video area and card body.
- */
 @Composable
 fun InAppMiniplayerThumbnailOverlay(
     dragKey: Any?,
@@ -288,25 +292,31 @@ fun InAppMiniplayerThumbnailOverlay(
     offsetY: Animatable<Float, AnimationVector1D>,
     scope: CoroutineScope,
     title: String,
+    bottomCutoutPadding: Dp,
     onExpand: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val expandThresholdPx = with(density) { 44.dp.toPx() }
     val dismissYPx = with(density) { 54.dp.toPx() }
     val dismissXPx = with(density) { 96.dp.toPx() }
     val fadeAlpha = computeMiniplayerAlpha(offsetX.value, offsetY.value, dismissXPx, dismissYPx)
+    val expandCd = stringResource(R.string.miniplayer_expand_title_cd, title)
 
     Box(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(start = 10.dp, bottom = 60.5.dp)
+            .padding(start = 10.dp, bottom = bottomCutoutPadding)
             .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
             .size(width = 128.dp, height = 72.dp)
             .clip(RoundedCornerShape(topStart = 13.dp))
             .graphicsLayer { alpha = fadeAlpha }
-            .semantics { contentDescription = "Expand miniplayer for $title" }
+            .semantics {
+                role = Role.Button
+                contentDescription = expandCd
+            }
             .miniplayerDragGesture(
                 key = dragKey,
                 offsetX = offsetX,
@@ -319,8 +329,11 @@ fun InAppMiniplayerThumbnailOverlay(
                 onDismiss = onDismiss
             )
             .clickable(
-                onClickLabel = "Expand miniplayer",
-                onClick = onExpand
+                onClickLabel = stringResource(R.string.miniplayer_expand_cd),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onExpand()
+                }
             )
     ) {
         Box(

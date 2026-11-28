@@ -1,9 +1,10 @@
 package com.af.youtube.adblock.engine
 
-import android.net.Uri
 import com.af.youtube.adblock.model.AdBlockRule
 import com.af.youtube.adblock.model.BlockCategory
+import com.af.youtube.adblock.model.DomainMatcher
 import com.af.youtube.adblock.model.EvaluationResult
+import com.af.youtube.adblock.model.PartyScope
 import com.af.youtube.adblock.model.ResourceType
 import com.af.youtube.adblock.stats.AdBlockStatsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,9 +23,9 @@ class AdBlockEngine(
 
     private val blockRules = CopyOnWriteArrayList<AdBlockRule.NetworkRule>()
     private val allowRules = CopyOnWriteArrayList<AdBlockRule.NetworkRule>()
+    private val badFilterKeys = ConcurrentHashMap.newKeySet<String>()
     val cosmeticManager = CosmeticFilterManager()
 
-    // High-performance token bucket index for sub-millisecond pattern & regex matching
     private val tokenBucketIndex = ConcurrentHashMap<String, MutableList<AdBlockRule.NetworkRule>>()
     private val universalBlockRules = CopyOnWriteArrayList<AdBlockRule.NetworkRule>()
 
@@ -49,7 +50,6 @@ class AdBlockEngine(
         }
 
     init {
-        // Critical default whitelist to safeguard video streams and Google Auth
         initDefaultAllowlists()
     }
 
@@ -79,6 +79,7 @@ class AdBlockEngine(
         allowedDomainTrie.clear()
         blockRules.clear()
         allowRules.clear()
+        badFilterKeys.clear()
         tokenBucketIndex.clear()
         universalBlockRules.clear()
         cosmeticManager.clear()
@@ -88,14 +89,29 @@ class AdBlockEngine(
     fun addRule(rule: AdBlockRule) {
         when (rule) {
             is AdBlockRule.NetworkRule -> {
+                if (rule.isBadFilter) {
+                    badFilterKeys.add(rule.badFilterKey())
+                    return
+                }
                 if (rule.isException) {
-                    if (rule.isDomainAnchor && rule.domainTarget != null && rule.allowedResourceTypes == null) {
+                    if (rule.isDomainAnchor && rule.domainTarget != null &&
+                        rule.allowedResourceTypes == null &&
+                        rule.prohibitedDomains == null && rule.applicableDomains == null &&
+                        rule.partyScope == PartyScope.ANY
+                    ) {
                         allowedDomainTrie.insert(rule.domainTarget, rule)
                     }
                     allowRules.add(rule)
                 } else {
-                    if (rule.isDomainAnchor && rule.domainTarget != null && rule.allowedResourceTypes == null &&
+                    // $removeparam rules only rewrite tracking query params; never cancel entire network requests
+                    if (rule.removeParams != null) {
+                        blockRules.add(rule)
+                        return
+                    }
+                    if (rule.isDomainAnchor && rule.domainTarget != null &&
+                        rule.allowedResourceTypes == null &&
                         rule.prohibitedDomains == null && rule.applicableDomains == null &&
+                        rule.partyScope == PartyScope.ANY &&
                         !isEssentialDomain(rule.domainTarget)
                     ) {
                         blockedDomainTrie.insert(rule.domainTarget, rule)
@@ -134,7 +150,7 @@ class AdBlockEngine(
             .removeSuffix("|")
             .removeSuffix("^")
 
-        val parts = clean.split(Regex("[^a-zA-Z0-9_]"))
+        val parts = clean.split(TOKEN_SPLIT_REGEX)
         for (p in parts) {
             val token = p.lowercase(Locale.ROOT)
             if (token.length >= 3 && !STOP_TOKENS.contains(token)) {
@@ -146,7 +162,7 @@ class AdBlockEngine(
 
     private fun extractUrlTokens(url: String): Set<String> {
         val tokens = HashSet<String>()
-        val parts = url.split(Regex("[^a-zA-Z0-9_]"))
+        val parts = url.split(TOKEN_SPLIT_REGEX)
         for (p in parts) {
             val token = p.lowercase(Locale.ROOT)
             if (token.length >= 3 && !STOP_TOKENS.contains(token)) {
@@ -157,53 +173,43 @@ class AdBlockEngine(
     }
 
     private fun isEssentialDomain(domain: String): Boolean {
-        val d = domain.lowercase(Locale.ROOT)
-        return d == "youtube.com" || d.endsWith(".youtube.com") ||
-                d == "youtu.be" || d.endsWith(".youtu.be") ||
-                d == "googlevideo.com" || d.endsWith(".googlevideo.com") ||
-                d == "google.com" || d.endsWith(".google.com") ||
-                d == "gstatic.com" || d.endsWith(".gstatic.com") ||
-                d == "ytimg.com" || d.endsWith(".ytimg.com")
+        return DomainMatcher.matchesBoundary(domain, "youtube.com") ||
+            DomainMatcher.matchesBoundary(domain, "youtu.be") ||
+            DomainMatcher.matchesBoundary(domain, "googlevideo.com") ||
+            DomainMatcher.matchesBoundary(domain, "google.com") ||
+            DomainMatcher.matchesBoundary(domain, "gstatic.com") ||
+            DomainMatcher.matchesBoundary(domain, "ytimg.com")
     }
 
     fun evaluate(
         url: String,
         headers: Map<String, String>?,
-        isForMainFrame: Boolean
+        isForMainFrame: Boolean,
+        pageOriginHost: String = DEFAULT_ORIGIN_HOST
     ): EvaluationResult {
         statsRepository.recordRequestEvaluated()
 
-        if (!isEnabled) {
-            return EvaluationResult.ALLOWED
-        }
-
-        // Never block main frame document navigations on YouTube or Auth
-        if (isForMainFrame) {
+        if (!isEnabled || isForMainFrame) {
             return EvaluationResult.ALLOWED
         }
 
         val host = UrlPatternMatcher.extractDomainFromUrl(url)
+        val effectiveOrigin = extractRefererHost(headers) ?: pageOriginHost.ifBlank { host }
         val resourceType = ResourceType.inferFromUrlAndHeaders(url, headers, isForMainFrame)
 
-        // 1. Whitelist Check (Exception rules have total priority)
-        // Check allowed domain Trie first
-        if (allowedDomainTrie.matches(host)) {
-            // Even if the domain is googlevideo.com or ytimg.com, verify if it's an explicit ad endpoint
-            if (!isExplicitAdUrl(url)) {
-                return EvaluationResult.ALLOWED
-            }
+        if (allowedDomainTrie.matches(host) && !isExplicitAdUrl(url)) {
+            return EvaluationResult.ALLOWED
         }
 
-        // Check general allow rules
         for (allowRule in allowRules) {
-            if (matchesRule(allowRule, url, host, resourceType)) {
+            if (!badFilterKeys.contains(allowRule.raw) &&
+                matchesRule(allowRule, url, host, effectiveOrigin, resourceType)
+            ) {
                 return EvaluationResult.ALLOWED
             }
         }
 
-        // 2. High-speed Domain Blocklist Check (Trie)
         if (blockedDomainTrie.matches(host)) {
-            val category = categorizeBlockedUrl(url, host)
             val matchedRule = (blockedDomainTrie.findTerminalRule(host) as? AdBlockRule.NetworkRule)
                 ?: AdBlockRule.NetworkRule(
                     raw = "||$host^",
@@ -216,36 +222,36 @@ class AdBlockEngine(
                     prohibitedDomains = null,
                     applicableDomains = null
                 )
-            statsRepository.recordBlockedRequest(url, host, resourceType, matchedRule.raw, category)
-            return EvaluationResult.blocked(matchedRule, category, "Domain matches blocklist: $host")
+            if (!badFilterKeys.contains(matchedRule.raw)) {
+                val category = categorizeBlockedUrl(url, host)
+                statsRepository.recordBlockedRequest(url, host, resourceType, matchedRule.raw, category)
+                return EvaluationResult.blocked(matchedRule, category, "Domain matches blocklist: $host")
+            }
         }
 
-        // 3. High-Speed Token-Bucket Pattern & Regex Rules Check
         val urlTokens = extractUrlTokens(url)
         val testedRules = HashSet<AdBlockRule.NetworkRule>()
 
         for (token in urlTokens) {
             val bucket = tokenBucketIndex[token] ?: continue
-            // Iterate snapshot of the bucket
             val snapshot = synchronized(bucket) { ArrayList(bucket) }
             for (rule in snapshot) {
-                if (testedRules.add(rule)) {
-                    if (matchesRule(rule, url, host, resourceType)) {
+                if (testedRules.add(rule) && !badFilterKeys.contains(rule.raw)) {
+                    if (matchesRule(rule, url, host, effectiveOrigin, resourceType)) {
                         val category = categorizeBlockedUrl(url, host)
                         statsRepository.recordBlockedRequest(url, host, resourceType, rule.raw, category)
-                        return EvaluationResult.blocked(rule, category, "URL matches indexed filter rule: ${rule.raw}")
+                        return EvaluationResult.blocked(rule, category, "URL matches filter rule: ${rule.raw}")
                     }
                 }
             }
         }
 
-        // Check universal rules that don't have searchable tokens
         for (rule in universalBlockRules) {
-            if (testedRules.add(rule)) {
-                if (matchesRule(rule, url, host, resourceType)) {
+            if (testedRules.add(rule) && !badFilterKeys.contains(rule.raw)) {
+                if (matchesRule(rule, url, host, effectiveOrigin, resourceType)) {
                     val category = categorizeBlockedUrl(url, host)
                     statsRepository.recordBlockedRequest(url, host, resourceType, rule.raw, category)
-                    return EvaluationResult.blocked(rule, category, "URL matches generic filter rule: ${rule.raw}")
+                    return EvaluationResult.blocked(rule, category, "URL matches generic rule: ${rule.raw}")
                 }
             }
         }
@@ -253,18 +259,23 @@ class AdBlockEngine(
         return EvaluationResult.ALLOWED
     }
 
+    private fun extractRefererHost(headers: Map<String, String>?): String? {
+        val referer = headers?.entries
+            ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+            ?.value ?: return null
+        return UrlPatternMatcher.extractDomainFromUrl(referer).takeIf { it.isNotEmpty() }
+    }
+
     private fun matchesRule(
         rule: AdBlockRule.NetworkRule,
         url: String,
         host: String,
+        originDomain: String,
         resourceType: ResourceType
     ): Boolean {
-        if (!rule.matchesResourceType(resourceType)) {
-            return false
-        }
-        if (!rule.matchesOriginDomain(host)) {
-            return false
-        }
+        if (!rule.matchesResourceType(resourceType)) return false
+        if (!rule.matchesParty(host, originDomain)) return false
+        if (!rule.matchesOriginDomain(originDomain)) return false
 
         val regex = rule.compiledRegex
         if (regex != null) {
@@ -272,7 +283,7 @@ class AdBlockEngine(
         }
 
         if (rule.domainTarget != null) {
-            return host == rule.domainTarget || host.endsWith(".${rule.domainTarget}")
+            return DomainMatcher.matchesBoundary(host, rule.domainTarget)
         }
 
         return url.contains(rule.pattern, ignoreCase = true)
@@ -281,17 +292,17 @@ class AdBlockEngine(
     private fun isExplicitAdUrl(url: String): Boolean {
         val lower = url.lowercase(Locale.ROOT)
         return lower.contains("/api/stats/ads") ||
-                lower.contains("/pagead/") ||
-                lower.contains("/ptracking") ||
-                lower.contains("/get_midroll_info") ||
-                lower.contains("adformat=") ||
-                lower.contains("ad_format=") ||
-                lower.contains("ad_type=") ||
-                lower.contains("googleads") ||
-                lower.contains("doubleclick") ||
-                lower.contains("googlesyndication") ||
-                lower.contains("googleadservices") ||
-                (lower.contains("/youtubei/v1/log_event") && (lower.contains("adformat") || lower.contains("ad_type")))
+            lower.contains("/pagead/") ||
+            lower.contains("/ptracking") ||
+            lower.contains("/get_midroll_info") ||
+            lower.contains("adformat=") ||
+            lower.contains("ad_format=") ||
+            lower.contains("ad_type=") ||
+            lower.contains("googleads") ||
+            lower.contains("doubleclick") ||
+            lower.contains("googlesyndication") ||
+            lower.contains("googleadservices") ||
+            (lower.contains("/youtubei/v1/log_event") && (lower.contains("adformat") || lower.contains("ad_type")))
     }
 
     private fun categorizeBlockedUrl(url: String, host: String): BlockCategory {
@@ -300,15 +311,17 @@ class AdBlockEngine(
 
         return when {
             lowerHost.contains("doubleclick") || lowerHost.contains("googlead") || lowerHost.contains("pagead") ||
-                    lowerUrl.contains("/pagead/") || lowerUrl.contains("/api/stats/ads") -> BlockCategory.ADVERTISEMENT
+                lowerUrl.contains("/pagead/") || lowerUrl.contains("/api/stats/ads") -> BlockCategory.ADVERTISEMENT
             lowerHost.contains("analytics") || lowerHost.contains("telemetry") || lowerUrl.contains("/log_event") ||
-                    lowerHost.contains("crashlytics") || lowerHost.contains("scorecardresearch") -> BlockCategory.TRACKER_TELEMETRY
+                lowerHost.contains("crashlytics") || lowerHost.contains("scorecardresearch") -> BlockCategory.TRACKER_TELEMETRY
             lowerUrl.endsWith(".js") -> BlockCategory.MALICIOUS_SCRIPT
             else -> BlockCategory.ADVERTISEMENT
         }
     }
 
     companion object {
+        private const val DEFAULT_ORIGIN_HOST = "m.youtube.com"
+        private val TOKEN_SPLIT_REGEX = Regex("[^a-zA-Z0-9_]")
         private val STOP_TOKENS = setOf("http", "https", "com", "net", "org", "www", "html", "json")
     }
 }

@@ -1,16 +1,18 @@
 package com.af.youtube.ui.screens
 
-import androidx.activity.compose.BackHandler
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,7 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -55,23 +58,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.af.youtube.BuildConfig
+import com.af.youtube.R
 import com.af.youtube.adblock.filter.FilterListStatus
 import com.af.youtube.data.AppThemeMode
 import com.af.youtube.data.VideoQualityPreference
 import com.af.youtube.ui.components.PrivacyClearDialog
-import com.af.youtube.ui.theme.AccentCrimson
-import com.af.youtube.ui.theme.AccentCrimsonDark
-import com.af.youtube.ui.theme.ShieldEmerald
-import com.af.youtube.ui.theme.ShieldEmeraldDeep
+import com.af.youtube.ui.theme.LocalAFSemanticColors
+import com.af.youtube.ui.theme.TabularNumericStyle
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val DEFAULT_SPEEDS = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     adBlockEnabled: Boolean,
@@ -79,16 +88,21 @@ fun SettingsScreen(
     cosmeticFilterEnabled: Boolean,
     onToggleCosmeticFilter: (Boolean) -> Unit,
     themeMode: AppThemeMode,
-    isDarkAppearance: Boolean = true,
     onSelectThemeMode: (AppThemeMode) -> Unit,
+    dynamicColorEnabled: Boolean = false,
+    onToggleDynamicColor: (Boolean) -> Unit = {},
     videoQuality: VideoQualityPreference = VideoQualityPreference.HIGHRES,
     onSelectVideoQuality: (VideoQualityPreference) -> Unit = {},
+    defaultPlaybackSpeed: Float = 1.0f,
+    onSelectDefaultPlaybackSpeed: (Float) -> Unit = {},
     autoFullscreenLandscape: Boolean,
     onToggleAutoFullscreen: (Boolean) -> Unit,
     desktopMode: Boolean,
     onToggleDesktopMode: (Boolean) -> Unit,
     fullscreenExtendedMode: Boolean = false,
     onToggleFullscreenExtendedMode: (Boolean) -> Unit = {},
+    gestureControlsEnabled: Boolean = true,
+    onToggleGestureControls: (Boolean) -> Unit = {},
     sponsorBlockEnabled: Boolean = true,
     onToggleSponsorBlock: (Boolean) -> Unit = {},
     hapticFeedbackEnabled: Boolean = true,
@@ -100,10 +114,8 @@ fun SettingsScreen(
     onBackClick: () -> Unit
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
-
-    BackHandler(enabled = true) {
-        onBackClick()
-    }
+    val semanticColors = LocalAFSemanticColors.current
+    val haptic = LocalHapticFeedback.current
 
     if (showClearDialog) {
         PrivacyClearDialog(
@@ -116,23 +128,25 @@ fun SettingsScreen(
     }
 
     val totalRulesCount = filterLists.sumOf { it.ruleCount }
-    val emeraldAccent = if (isDarkAppearance) ShieldEmerald else ShieldEmeraldDeep
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = "Settings",
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleLarge
+                        text = stringResource(R.string.settings_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.semantics { heading() }
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBackClick) {
+                    IconButton(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onBackClick()
+                    }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
+                            contentDescription = stringResource(R.string.cd_back)
                         )
                     }
                 },
@@ -153,35 +167,27 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .navigationBarsPadding()
         ) {
-            // Premium App Identity Hero Header
-            SettingsHeroCard(
-                adBlockEnabled = adBlockEnabled,
-                totalRulesCount = totalRulesCount,
-                isDarkAppearance = isDarkAppearance,
-                emeraldAccent = emeraldAccent
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_section_shields),
+                icon = Icons.Default.Shield
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
-
-            // 1. AD BLOCKING SECTION
-            SettingsSectionHeader(title = "Ad Blocking & Shields", icon = Icons.Default.Shield)
-
-            SettingsCardContainer(isDarkAppearance = isDarkAppearance) {
+            SettingsCardContainer {
                 SettingToggleRow(
-                    title = "Enable Content Shields",
-                    subtitle = "Block ad servers, video interruptions, and banners",
+                    title = stringResource(R.string.setting_content_shields_title),
+                    subtitle = stringResource(R.string.setting_content_shields_subtitle),
                     checked = adBlockEnabled,
-                    emeraldAccent = emeraldAccent,
+                    activeColor = semanticColors.shieldGreen,
                     onCheckedChange = onToggleAdBlock
                 )
 
                 SettingsDivider()
 
                 SettingToggleRow(
-                    title = "Cosmetic Element Hiding",
-                    subtitle = "Collapse ad placeholders, search promotions, and dialogs",
+                    title = stringResource(R.string.setting_cosmetic_title),
+                    subtitle = stringResource(R.string.setting_cosmetic_subtitle),
                     checked = cosmeticFilterEnabled,
-                    emeraldAccent = emeraldAccent,
+                    activeColor = semanticColors.shieldGreen,
                     onCheckedChange = onToggleCosmeticFilter
                 )
 
@@ -196,19 +202,19 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Filter Lists Engine",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
+                            text = stringResource(R.string.setting_filter_engine_title),
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "$totalRulesCount active rules loaded locally",
-                            style = TextStyle(
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontFeatureSettings = "tnum"
-                            )
+                            text = pluralStringResource(
+                                R.plurals.setting_filter_engine_subtitle,
+                                totalRulesCount,
+                                totalRulesCount
+                            ),
+                            style = MaterialTheme.typography.bodySmall.merge(TabularNumericStyle),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -218,22 +224,25 @@ fun SettingsScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             strokeWidth = 2.2.dp,
-                            color = emeraldAccent
+                            color = semanticColors.shieldGreen
                         )
                     } else {
                         Button(
-                            onClick = onUpdateFiltersClick,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onUpdateFiltersClick()
+                            },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = emeraldAccent,
-                                contentColor = if (isDarkAppearance) Color.Black else Color.White
+                                containerColor = semanticColors.shieldGreen,
+                                contentColor = if (semanticColors.isDark) Color.Black else Color.White
                             ),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 40.dp)
                         ) {
                             Text(
-                                text = "Update",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                text = stringResource(R.string.action_update),
+                                style = MaterialTheme.typography.labelLarge
                             )
                         }
                     }
@@ -242,29 +251,34 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // 2. PRIVACY SECTION
-            SettingsSectionHeader(title = "Privacy & Storage", icon = Icons.Default.Security)
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_section_privacy),
+                icon = Icons.Default.Security
+            )
 
-            SettingsCardContainer(isDarkAppearance = isDarkAppearance) {
+            SettingsCardContainer {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { showClearDialog = true }
+                        .clickable(role = Role.Button) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showClearDialog = true
+                        }
                         .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Clear Browsing Data",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
+                            text = stringResource(R.string.setting_clear_data_title),
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Erase cache, local site storage, and account cookies",
+                            text = stringResource(R.string.setting_clear_data_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -274,13 +288,13 @@ fun SettingsScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(AccentCrimson.copy(alpha = 0.14f)),
+                            .background(semanticColors.crimson.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.CleaningServices,
-                            contentDescription = "Clear Browsing Data",
-                            tint = AccentCrimson,
+                            contentDescription = null,
+                            tint = semanticColors.crimson,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -289,105 +303,174 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // 3. APPEARANCE SECTION
-            SettingsSectionHeader(title = "Appearance & Theme", icon = Icons.Default.Palette)
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_section_appearance),
+                icon = Icons.Default.Palette
+            )
 
-            SettingsCardContainer(isDarkAppearance = isDarkAppearance) {
-                ThemeOptionRow(
-                    title = "OLED Dark (True Black)",
+            SettingsCardContainer {
+                RadioOptionRow(
+                    title = stringResource(R.string.theme_oled_dark),
                     selected = themeMode == AppThemeMode.OLED_DARK,
+                    accentColor = semanticColors.crimson,
                     onSelect = { onSelectThemeMode(AppThemeMode.OLED_DARK) }
                 )
-                ThemeOptionRow(
-                    title = "Dark Theme",
+                RadioOptionRow(
+                    title = stringResource(R.string.theme_dark),
                     selected = themeMode == AppThemeMode.DARK,
+                    accentColor = semanticColors.crimson,
                     onSelect = { onSelectThemeMode(AppThemeMode.DARK) }
                 )
-                ThemeOptionRow(
-                    title = "Light Theme",
+                RadioOptionRow(
+                    title = stringResource(R.string.theme_light),
                     selected = themeMode == AppThemeMode.LIGHT,
+                    accentColor = semanticColors.crimson,
                     onSelect = { onSelectThemeMode(AppThemeMode.LIGHT) }
                 )
-                ThemeOptionRow(
-                    title = "Follow System",
+                RadioOptionRow(
+                    title = stringResource(R.string.theme_system),
                     selected = themeMode == AppThemeMode.SYSTEM,
+                    accentColor = semanticColors.crimson,
                     onSelect = { onSelectThemeMode(AppThemeMode.SYSTEM) }
                 )
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    SettingsDivider()
+                    SettingToggleRow(
+                        title = stringResource(R.string.setting_dynamic_color_title),
+                        subtitle = stringResource(R.string.setting_dynamic_color_subtitle),
+                        checked = dynamicColorEnabled,
+                        activeColor = semanticColors.crimson,
+                        onCheckedChange = onToggleDynamicColor
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // 4. PLAYBACK SECTION
-            SettingsSectionHeader(title = "Playback & Experience", icon = Icons.Default.PlayCircle)
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_section_playback),
+                icon = Icons.Default.PlayCircle
+            )
 
-            SettingsCardContainer(isDarkAppearance = isDarkAppearance) {
+            SettingsCardContainer {
                 SettingToggleRow(
-                    title = "Auto Fullscreen in Landscape",
-                    subtitle = "Rotate device to expand player edge-to-edge automatically",
+                    title = stringResource(R.string.setting_auto_fullscreen_title),
+                    subtitle = stringResource(R.string.setting_auto_fullscreen_subtitle),
                     checked = autoFullscreenLandscape,
-                    emeraldAccent = emeraldAccent,
+                    activeColor = semanticColors.shieldGreen,
                     onCheckedChange = onToggleAutoFullscreen
                 )
 
                 SettingsDivider()
 
                 SettingToggleRow(
-                    title = "Extended Fullscreen (Zoom to Fill)",
-                    subtitle = "Fill ultra-wide displays edge-to-edge without black bars",
+                    title = stringResource(R.string.setting_extended_fullscreen_title),
+                    subtitle = stringResource(R.string.setting_extended_fullscreen_subtitle),
                     checked = fullscreenExtendedMode,
-                    emeraldAccent = emeraldAccent,
+                    activeColor = semanticColors.shieldGreen,
                     onCheckedChange = onToggleFullscreenExtendedMode
                 )
 
                 SettingsDivider()
 
                 SettingToggleRow(
-                    title = "SponsorBlock (Auto-Skip Sponsors)",
-                    subtitle = "Automatically skip creator sponsorships, promos, and intros",
+                    title = stringResource(R.string.setting_gesture_controls_title),
+                    subtitle = stringResource(R.string.setting_gesture_controls_subtitle),
+                    checked = gestureControlsEnabled,
+                    activeColor = semanticColors.shieldGreen,
+                    onCheckedChange = onToggleGestureControls
+                )
+
+                SettingsDivider()
+
+                SettingToggleRow(
+                    title = stringResource(R.string.setting_sponsorblock_title),
+                    subtitle = stringResource(R.string.setting_sponsorblock_subtitle),
                     checked = sponsorBlockEnabled,
-                    emeraldAccent = emeraldAccent,
+                    activeColor = semanticColors.shieldGreen,
                     onCheckedChange = onToggleSponsorBlock
                 )
 
                 SettingsDivider()
 
                 SettingToggleRow(
-                    title = "Haptic Feedback & Gestures",
-                    subtitle = "Tactile response on pinch-to-zoom and aspect ratio switches",
+                    title = stringResource(R.string.setting_haptics_title),
+                    subtitle = stringResource(R.string.setting_haptics_subtitle),
                     checked = hapticFeedbackEnabled,
-                    emeraldAccent = emeraldAccent,
+                    activeColor = semanticColors.shieldGreen,
                     onCheckedChange = onToggleHapticFeedback
                 )
 
                 SettingsDivider()
 
                 SettingToggleRow(
-                    title = "Desktop Mode",
-                    subtitle = "Request desktop YouTube interface instead of mobile",
+                    title = stringResource(R.string.setting_desktop_mode_title),
+                    subtitle = stringResource(R.string.setting_desktop_mode_subtitle),
                     checked = desktopMode,
-                    emeraldAccent = emeraldAccent,
+                    activeColor = semanticColors.shieldGreen,
                     onCheckedChange = onToggleDesktopMode
                 )
 
                 SettingsDivider()
 
                 Text(
-                    text = "Preferred Video Quality",
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    text = stringResource(R.string.setting_default_speed_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DEFAULT_SPEEDS.forEach { spd ->
+                        val selected = kotlin.math.abs(defaultPlaybackSpeed - spd) < 0.05f
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectDefaultPlaybackSpeed(spd)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) {
+                                semanticColors.crimson.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                0.8.dp,
+                                if (selected) semanticColors.crimson else semanticColors.hairline
+                            )
+                        ) {
+                            Text(
+                                text = "${spd}x",
+                                style = MaterialTheme.typography.labelLarge.merge(TabularNumericStyle),
+                                color = if (selected) semanticColors.crimson else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                SettingsDivider()
+
+                Text(
+                    text = stringResource(R.string.setting_default_quality_title),
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Target stream quality for new video loads",
+                    text = stringResource(R.string.setting_default_quality_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
                 VideoQualityPreference.entries.forEach { pref ->
-                    ThemeOptionRow(
+                    RadioOptionRow(
                         title = pref.displayName,
                         selected = videoQuality == pref,
+                        accentColor = semanticColors.crimson,
                         onSelect = { onSelectVideoQuality(pref) }
                     )
                 }
@@ -395,10 +478,12 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // 5. ABOUT & HONEST LIMITATIONS DISCLOSURE
-            SettingsSectionHeader(title = "About & Transparency", icon = Icons.Default.Info)
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_section_about),
+                icon = Icons.Default.Info
+            )
 
-            SettingsCardContainer(isDarkAppearance = isDarkAppearance) {
+            SettingsCardContainer {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -406,81 +491,37 @@ fun SettingsScreen(
                 ) {
                     Column {
                         Text(
-                            text = "A/F YouTube",
+                            text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Made by Viswanathan Ashok",
+                            text = stringResource(R.string.about_built_by, stringResource(R.string.app_author)),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.8.dp, semanticColors.hairline)
                     ) {
                         Text(
-                            text = "v1.0.0",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
+                            text = "v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelSmall.merge(TabularNumericStyle),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = emeraldAccent.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, emeraldAccent.copy(alpha = 0.22f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "On-Device Privacy Guarantee",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = emeraldAccent
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = "A/F YouTube is fully on-device. It never collects or transmits watch history, search queries, or credentials. All filtering runs locally inside your WebView sandbox.",
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AccentCrimson.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, AccentCrimson.copy(alpha = 0.22f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "Technical Transparency",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = AccentCrimson
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = "YouTube continually adapts stream delivery. A/F YouTube blocks ad servers, trackers, and promotional overlays while fast-forwarding residual client ads without touching DRM.",
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                Text(
+                    text = stringResource(R.string.about_summary),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Spacer(modifier = Modifier.height(28.dp))
@@ -489,97 +530,15 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsHeroCard(
-    adBlockEnabled: Boolean,
-    totalRulesCount: Int,
-    isDarkAppearance: Boolean,
-    emeraldAccent: Color
-) {
-    val cardShape = RoundedCornerShape(20.dp)
-    val outerBg = if (isDarkAppearance) Color(0xFF121622) else Color.White
-    val borderColor = if (adBlockEnabled) {
-        emeraldAccent.copy(alpha = 0.34f)
-    } else {
-        MaterialTheme.colorScheme.outline
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(cardShape)
-            .background(outerBg)
-            .border(1.dp, borderColor, cardShape)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(Brush.linearGradient(listOf(AccentCrimson, AccentCrimsonDark))),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "AF",
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.8.sp
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = "A/F YouTube",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (adBlockEnabled) "$totalRulesCount active shield rules" else "Shield engine paused",
-                    style = TextStyle(
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontFeatureSettings = "tnum"
-                    )
-                )
-            }
-        }
-
-        Surface(
-            shape = CircleShape,
-            color = if (adBlockEnabled) emeraldAccent.copy(alpha = 0.14f) else AccentCrimson.copy(alpha = 0.12f),
-            border = BorderStroke(
-                1.dp,
-                if (adBlockEnabled) emeraldAccent.copy(alpha = 0.35f) else AccentCrimson.copy(alpha = 0.3f)
-            )
-        ) {
-            Text(
-                text = if (adBlockEnabled) "PROTECTED" else "PAUSED",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.7.sp,
-                color = if (adBlockEnabled) emeraldAccent else AccentCrimson,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-            )
-        }
-    }
-}
-
-@Composable
 private fun SettingsCardContainer(
-    isDarkAppearance: Boolean,
     content: @Composable () -> Unit
 ) {
+    val semanticColors = LocalAFSemanticColors.current
     val shape = RoundedCornerShape(16.dp)
-    val borderAlpha = if (isDarkAppearance) 0.55f else 0.85f
     Surface(
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = borderAlpha)),
+        border = BorderStroke(0.8.dp, semanticColors.hairline),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -593,36 +552,29 @@ private fun SettingsDivider() {
     HorizontalDivider(
         modifier = Modifier.padding(vertical = 10.dp),
         thickness = 0.5.dp,
-        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+        color = LocalAFSemanticColors.current.hairline.copy(alpha = 0.55f)
     )
 }
 
 @Composable
 private fun SettingsSectionHeader(title: String, icon: ImageVector) {
+    val semanticColors = LocalAFSemanticColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(start = 2.dp, top = 4.dp, bottom = 10.dp)
+        modifier = Modifier
+            .padding(start = 2.dp, top = 4.dp, bottom = 10.dp)
+            .semantics { heading() }
     ) {
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(AccentCrimson.copy(alpha = 0.13f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = AccentCrimson,
-                modifier = Modifier.size(15.dp)
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = semanticColors.crimson,
+            modifier = Modifier.size(15.dp)
+        )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = title.uppercase(),
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.9.sp,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
@@ -633,14 +585,23 @@ private fun SettingToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    emeraldAccent: Color,
+    activeColor: Color,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
-            .clickable { onCheckedChange(!checked) }
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = { next ->
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onCheckedChange(next)
+                }
+            )
             .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -648,8 +609,7 @@ private fun SettingToggleRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(2.dp))
@@ -662,34 +622,40 @@ private fun SettingToggleRow(
         Spacer(modifier = Modifier.width(12.dp))
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = emeraldAccent,
-                uncheckedTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                checkedTrackColor = activeColor,
+                uncheckedTrackColor = LocalAFSemanticColors.current.hairline
             )
         )
     }
 }
 
 @Composable
-private fun ThemeOptionRow(
+private fun RadioOptionRow(
     title: String,
     selected: Boolean,
+    accentColor: Color,
     onSelect: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     val rowShape = RoundedCornerShape(10.dp)
-    val bgColor = if (selected) {
-        AccentCrimson.copy(alpha = 0.08f)
-    } else {
-        Color.Transparent
-    }
+    val bgColor = if (selected) accentColor.copy(alpha = 0.08f) else Color.Transparent
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
             .clip(rowShape)
             .background(bgColor)
-            .clickable(onClick = onSelect)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelect()
+                }
+            )
             .padding(horizontal = 8.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -698,12 +664,12 @@ private fun ThemeOptionRow(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) AccentCrimson else MaterialTheme.colorScheme.onSurface
+            color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface
         )
         RadioButton(
             selected = selected,
-            onClick = onSelect,
-            colors = RadioButtonDefaults.colors(selectedColor = AccentCrimson)
+            onClick = null,
+            colors = RadioButtonDefaults.colors(selectedColor = accentColor)
         )
     }
 }

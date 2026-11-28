@@ -33,18 +33,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.af.youtube.ui.theme.AccentCrimson
+import com.af.youtube.R
+import com.af.youtube.ui.theme.LocalAFSemanticColors
 
-/**
- * Branded native error/offline fallback state with immediate recovery actions
- * (replaces generic Chromium WebView error pages on main-frame network failures).
- */
 @Composable
 fun ConnectionErrorOverlay(
     errorDescription: String,
@@ -52,6 +52,8 @@ fun ConnectionErrorOverlay(
     onOpenSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val semanticColors = LocalAFSemanticColors.current
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -61,8 +63,8 @@ fun ConnectionErrorOverlay(
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(0.8.dp, semanticColors.hairline),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -73,14 +75,14 @@ fun ConnectionErrorOverlay(
                     modifier = Modifier
                         .size(64.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(AccentCrimson.copy(alpha = 0.14f))
-                        .border(1.dp, AccentCrimson.copy(alpha = 0.35f), RoundedCornerShape(18.dp)),
+                        .background(semanticColors.crimson.copy(alpha = 0.14f))
+                        .border(0.8.dp, semanticColors.crimson.copy(alpha = 0.36f), RoundedCornerShape(18.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.WifiOff,
                         contentDescription = null,
-                        tint = AccentCrimson,
+                        tint = semanticColors.crimson,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -88,17 +90,17 @@ fun ConnectionErrorOverlay(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "Unable to connect to YouTube",
+                    text = stringResource(R.string.error_connect_title),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() }
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "Check your Wi-Fi or mobile connection and tap Retry to reload.",
+                    text = stringResource(R.string.error_connect_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -108,9 +110,10 @@ fun ConnectionErrorOverlay(
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = errorDescription,
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                        textAlign = TextAlign.Center
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
 
@@ -120,15 +123,18 @@ fun ConnectionErrorOverlay(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val settingsCd = stringResource(R.string.cd_open_settings)
+                    val retryCd = stringResource(R.string.action_retry)
+
                     OutlinedButton(
                         onClick = onOpenSettingsClick,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        border = BorderStroke(0.8.dp, semanticColors.hairline),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
-                            .semantics { contentDescription = "Open settings" }
+                            .semantics { contentDescription = settingsCd }
                     ) {
                         Icon(
                             imageVector = Icons.Default.Settings,
@@ -137,8 +143,8 @@ fun ConnectionErrorOverlay(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Settings",
-                            fontWeight = FontWeight.SemiBold,
+                            text = stringResource(R.string.action_settings),
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -148,14 +154,14 @@ fun ConnectionErrorOverlay(
                         onClick = onRetryClick,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = AccentCrimson,
+                            containerColor = semanticColors.crimson,
                             contentColor = Color.White
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1.1f)
                             .defaultMinSize(minHeight = 48.dp)
-                            .semantics { contentDescription = "Retry connection" }
+                            .semantics { contentDescription = retryCd }
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
@@ -164,7 +170,8 @@ fun ConnectionErrorOverlay(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Retry",
+                            text = stringResource(R.string.action_retry),
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false

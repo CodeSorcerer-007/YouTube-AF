@@ -1,6 +1,146 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">A/F YouTube</string>
-    <string name="app_full_name">Ad Free YouTube</string>
-    <string name="tagline">Clean, advertisement-free YouTube</string>
+    <string name="app_full_name">Ad-Free YouTube</string>
+    <string name="app_author">Viswanathan Ashok</string>
+
+    <!-- Notifications & Media Service -->
+    <string name="notification_channel_playback">Background Playback</string>
+    <string name="notification_channel_playback_desc">Media controls and background audio playback status</string>
+    <string name="media_rewind_10">Rewind 10s</string>
+    <string name="media_forward_10">Forward 10s</string>
+    <string name="media_play">Play</string>
+    <string name="media_pause">Pause</string>
+
+    <!-- Quick Settings Tile & App Shortcuts -->
+    <string name="tile_playing">Playing in background</string>
+    <string name="tile_paused">Playback paused</string>
+    <string name="tile_shields_active" tools:ignore="PluralsCandidate">Shields on · %1$d blocked</string>
+    <string name="tile_shields_paused">Shields paused</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search YouTube</string>
+    <string name="shortcut_resume_short">Resume</string>
+    <string name="shortcut_resume_long">Resume Last Video</string>
+    <string name="shortcut_shields_short">Shields</string>
+    <string name="shortcut_shields_long">View Shield Statistics</string>
+
+    <!-- Chrome & Navigation -->
+    <string name="cd_back">Back</string>
+    <string name="cd_home">Home</string>
+    <string name="cd_open_settings">Open settings</string>
+    <string name="cd_minimize_video">Minimize video to miniplayer</string>
+    <string name="cd_enter_pip">Enter Picture-in-Picture</string>
+    <string name="action_pip">PiP Mode</string>
+    <string name="cd_playback_options">Playback options</string>
+    <string name="cd_shield_status_active" tools:ignore="PluralsCandidate">Shields active, %1$d blocked</string>
+    <string name="cd_shield_status_paused" tools:ignore="PluralsCandidate">Shields paused, %1$d blocked</string>
+    <string name="shield_status_blocked_short" tools:ignore="PluralsCandidate">%1$d blocked</string>
+    <string name="shield_status_paused_short">Paused</string>
+    <string name="share_video_chooser">Share link</string>
+
+    <!-- Miniplayer & Fullscreen -->
+    <string name="miniplayer_now_playing">Now Playing</string>
+    <string name="miniplayer_expand_hint">Swipe up or tap to expand</string>
+    <string name="miniplayer_expand_cd">Expand miniplayer</string>
+    <string name="miniplayer_expand_title_cd">Expand miniplayer for %1$s</string>
+    <string name="miniplayer_play_cd">Play miniplayer</string>
+    <string name="miniplayer_pause_cd">Pause miniplayer</string>
+    <string name="miniplayer_close_cd">Close miniplayer</string>
+    <string name="fullscreen_mode_extended">Fill</string>
+    <string name="fullscreen_mode_fit">Fit</string>
+    <string name="fullscreen_mode_extended_cd">Switch to normal aspect ratio</string>
+    <string name="fullscreen_mode_fit_cd">Switch to fill screen</string>
+    <string name="hud_brightness">Brightness</string>
+    <string name="hud_volume">Volume</string>
+    <string name="hud_playback_speed">Speed</string>
+    <string name="hud_sleep_timer">Sleep Timer</string>
+
+    <!-- Shield Sheet -->
+    <string name="shields_active_title">Shields Active</string>
+    <string name="shields_paused_title">Shields Paused</string>
+    <string name="shields_active_subtitle">On-device ad and tracker filtering</string>
+    <string name="shields_paused_subtitle">Tap switch to resume filtering</string>
+    <string name="stat_ads_blocked">Ads Blocked</string>
+    <string name="stat_trackers_stopped">Trackers Blocked</string>
+    <string name="stat_sponsors_skipped">Sponsors Skipped</string>
+    <string name="stat_time_saved">Time Saved (%1$s)</string>
+    <string name="stat_requests_checked">Requests Checked</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="action_share">Share</string>
+    <string name="action_settings">Settings</string>
+    <string name="section_filter_lists">FILTER LISTS</string>
+    <string name="section_recent_blocks">RECENT BLOCKS</string>
+    <string name="action_update_rules">Update Rules</string>
+    <plurals name="filter_rules_count">
+        <item quantity="one">%1$d rule</item>
+        <item quantity="other">%1$d rules</item>
+    </plurals>
+    <string name="log_empty_active">No blocked requests recorded yet on this page.</string>
+    <string name="log_empty_paused">Shields are paused. Resume above to filter requests.</string>
+    <string name="category_ad">Ad</string>
+    <string name="category_tracker">Tracker</string>
+    <string name="category_script">Script</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_shields">Shields</string>
+    <string name="settings_section_privacy">Privacy &amp; Data</string>
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="settings_section_playback">Playback</string>
+    <string name="settings_section_about">About</string>
+
+    <string name="setting_content_shields_title">Content Shields</string>
+    <string name="setting_content_shields_subtitle">Block ad servers, video interruptions, and overlays</string>
+    <string name="setting_cosmetic_title">Cosmetic Filtering</string>
+    <string name="setting_cosmetic_subtitle">Hide promoted feed cards, merch shelves, and prompts</string>
+    <string name="setting_filter_engine_title">Filter Rules</string>
+    <plurals name="setting_filter_engine_subtitle">
+        <item quantity="one">%1$d rule active on device</item>
+        <item quantity="other">%1$d rules active on device</item>
+    </plurals>
+    <string name="action_update">Update</string>
+
+    <string name="setting_clear_data_title">Clear Browsing Data</string>
+    <string name="setting_clear_data_subtitle">Erase WebView cache, site storage, and cookies</string>
+
+    <string name="theme_oled_dark">OLED Black</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_system">System Default</string>
+    <string name="setting_dynamic_color_title">Material You Accent</string>
+    <string name="setting_dynamic_color_subtitle">Match accent colors to your device wallpaper</string>
+
+    <string name="setting_auto_fullscreen_title">Rotate for Fullscreen</string>
+    <string name="setting_auto_fullscreen_subtitle">Expand video automatically when held in landscape</string>
+    <string name="setting_extended_fullscreen_title">Fill Wide Displays</string>
+    <string name="setting_extended_fullscreen_subtitle">Scale video to fill edge-to-edge without letterboxing</string>
+    <string name="setting_gesture_controls_title">Swipe Brightness &amp; Volume</string>
+    <string name="setting_gesture_controls_subtitle">Adjust brightness (left) and volume (right) in fullscreen</string>
+    <string name="setting_sponsorblock_title">SponsorBlock Auto-Skip</string>
+    <string name="setting_sponsorblock_subtitle">Skip creator sponsorships, self-promos, and intros</string>
+    <string name="setting_haptics_title">Haptic Feedback</string>
+    <string name="setting_haptics_subtitle">Tactile feedback on switches, gestures, and snaps</string>
+    <string name="setting_desktop_mode_title">Desktop Interface</string>
+    <string name="setting_desktop_mode_subtitle">Load full desktop site layout instead of mobile view</string>
+    <string name="setting_default_speed_title">Default Playback Speed</string>
+    <string name="setting_default_quality_title">Preferred Video Quality</string>
+    <string name="setting_default_quality_subtitle">Target stream quality for new video loads</string>
+
+    <string name="about_built_by">Built by %1$s</string>
+    <string name="about_summary">On-device YouTube player and WebView content filter. Watch history, queries, and credentials never leave your device.</string>
+
+    <!-- Error & Dialogs -->
+    <string name="error_connect_title">Unable to reach YouTube</string>
+    <string name="error_connect_body">Check your Wi-Fi or mobile data connection and try again.</string>
+    <string name="action_retry">Retry</string>
+    <string name="privacy_clear_title">Clear Browsing Data</string>
+    <string name="privacy_clear_message">Choose what local WebView data to erase:</string>
+    <string name="privacy_clear_cache_title">Cached Files &amp; Media</string>
+    <string name="privacy_clear_cache_subtitle">Frees space and reloads fresh assets</string>
+    <string name="privacy_clear_storage_title">Site Storage</string>
+    <string name="privacy_clear_storage_subtitle">Clears local player state and offline cache</string>
+    <string name="privacy_clear_cookies_title">Cookies &amp; Account Session</string>
+    <string name="privacy_clear_cookies_subtitle">Signs out of your active YouTube session</string>
+    <string name="privacy_clear_confirm">Clear Selected</string>
+    <string name="action_cancel">Cancel</string>
 </resources>
