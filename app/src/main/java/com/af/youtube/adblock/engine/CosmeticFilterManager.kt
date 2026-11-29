@@ -15,10 +15,6 @@ class CosmeticFilterManager {
         }
     }
 
-    fun addRules(newRules: Collection<AdBlockRule.CosmeticRule>) {
-        newRules.forEach(::addRule)
-    }
-
     fun clear() {
         hideRules.clear()
         exceptionRules.clear()

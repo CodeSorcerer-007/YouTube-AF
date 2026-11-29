@@ -78,12 +78,6 @@ class AdBlockEngine(
         }
     }
 
-    fun clearRules() {
-        ruleLock.write {
-            clearRulesUnlocked()
-        }
-    }
-
     private fun clearRulesUnlocked() {
         blockedDomainTrie.clear()
         allowedDomainTrie.clear()

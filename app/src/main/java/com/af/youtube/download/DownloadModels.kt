@@ -14,12 +14,11 @@ enum class DownloadMediaType {
 enum class AudioQualityPreset(
     val kbps: Int,
     val title: String,
-    val subtitle: String,
-    val ytDlpQuality: String
+    val subtitle: String
 ) {
-    STUDIO_320(320, "320 kbps · Studio MP3", "Maximum MP3 clarity with cover art & tags", "320K"),
-    HIGH_192(192, "192 kbps · High MP3", "Balanced clarity and storage footprint", "192K"),
-    COMPACT_128(128, "128 kbps · Compact MP3", "Fast downloads for lectures and podcasts", "128K")
+    STUDIO_320(320, "320 kbps · Studio MP3", "Maximum MP3 clarity with cover art & tags"),
+    HIGH_192(192, "192 kbps · High MP3", "Balanced clarity and storage footprint"),
+    COMPACT_128(128, "128 kbps · Compact MP3", "Fast downloads for lectures and podcasts")
 }
 
 data class VideoQualityOption(

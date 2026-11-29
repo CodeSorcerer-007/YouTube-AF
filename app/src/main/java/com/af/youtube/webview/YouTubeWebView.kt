@@ -839,13 +839,6 @@ class YouTubeWebView(
         )
     }
 
-    fun toggleFullscreenMode() {
-        evaluateJavascript(
-            "if (typeof window.__af_toggle_fullscreen_mode === 'function') { window.__af_toggle_fullscreen_mode(); }",
-            null
-        )
-    }
-
     fun resumePlayback() {
         evaluateJavascript(
             "if (typeof window.__af_resume_playback === 'function') { window.__af_resume_playback(); }",

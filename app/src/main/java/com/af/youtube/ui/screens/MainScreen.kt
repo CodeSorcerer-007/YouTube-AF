@@ -1,12 +1,10 @@
 package com.af.youtube.ui.screens
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Rect
-import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -198,8 +196,6 @@ fun MainScreen(
     val gestureControlsLatest = rememberUpdatedState(gestureControlsEnabled)
     val hasOpenOverlayLatest = rememberUpdatedState(uiState.hasOpenOverlay)
     val desktopModeLatest = rememberUpdatedState(desktopMode)
-    val isWatchPageLatest = rememberUpdatedState(uiState.isWatchPage)
-    val isShortsPageLatest = rememberUpdatedState(uiState.isShortsPage)
     val fullscreenExtendedLatest = rememberUpdatedState(fullscreenExtendedMode)
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -318,7 +314,6 @@ fun MainScreen(
                     hasOpenOverlay: Boolean
                 ) {
                     val isForeground = (slotIndex == activeSlotLatest.value)
-                    val isMinimizedAudio = (slotIndex == minimizedSlotLatest.value)
 
                     if (isForeground) {
                         val recentlyForcedExit = (android.os.SystemClock.uptimeMillis() - lastForcedFsExitMs) < 350L

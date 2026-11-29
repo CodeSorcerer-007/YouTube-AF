@@ -61,17 +61,17 @@ fun LuxuryTopBar(
     blockedCount: Long,
     playbackSpeed: Float,
     hasSleepTimer: Boolean,
-    activeDownloadCount: Int = 0,
     onBackClick: () -> Unit,
     onHomeClick: () -> Unit,
     onSearchClick: () -> Unit,
     onMinimizeClick: () -> Unit,
-    onDownloadClick: () -> Unit = {},
     onPipClick: () -> Unit,
     onPlaybackOptionsClick: () -> Unit,
     onShieldPillClick: () -> Unit,
     onSettingsClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeDownloadCount: Int = 0,
+    onDownloadClick: () -> Unit = {}
 ) {
     val semanticColors = LocalAFSemanticColors.current
     val haptic = LocalHapticFeedback.current
