@@ -3,7 +3,9 @@ package com.af.youtube.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -138,16 +141,16 @@ fun LuxuryTopBar(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(semanticColors.crimson),
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .border(0.8.dp, semanticColors.hairline.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
+                            .background(Color(0xFF0B0B0F)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "AF",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold
+                        Image(
+                            painter = painterResource(R.drawable.ic_af_logo),
+                            contentDescription = stringResource(R.string.app_name),
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                     val showFullBrand = !showWatchTools && !canGoBack && activeDownloadCount == 0

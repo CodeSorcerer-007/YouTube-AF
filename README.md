@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/af-youtube-logo.png" alt="A/F YouTube Logo" width="128" />
+
 <h1>A/F YouTube</h1>
 
 <p>
