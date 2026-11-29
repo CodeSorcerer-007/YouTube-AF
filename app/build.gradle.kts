@@ -12,6 +12,8 @@ plugins {
 
     id("org.jetbrains.kotlin.plugin.compose")
 
+    id("com.google.devtools.ksp") version "2.0.21-1.0.28"
+
 }
 
 
@@ -54,9 +56,9 @@ android {
 
         targetSdk = 35
 
-        versionCode = 5
+        versionCode = 7
 
-        versionName = "2.1.0"
+        versionName = "2.3.0"
 
 
 
@@ -86,7 +88,7 @@ android {
 
             val ksPath = signingProp("af.release.storeFile", "AF_RELEASE_STORE_FILE")
 
-            if (ksPath != null && file(ksPath).exists()) {
+            if (ksPath != null && file(ksPath).exists() && file(ksPath).length() > 0L) {
 
                 storeFile = file(ksPath)
 
@@ -235,6 +237,18 @@ dependencies {
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    
+
+    // Room Database
+
+    val roomVersion = "2.6.1"
+
+    implementation("androidx.room:room-runtime:$roomVersion")
+
+    implementation("androidx.room:room-ktx:$roomVersion")
+
+    ksp("androidx.room:room-compiler:$roomVersion")
+
 
 
     val youtubeDlVersion = "0.18.1"
@@ -249,9 +263,9 @@ dependencies {
 
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 
-    testImplementation("androidx.work:work-testing:2.9.1")
+    testImplementation("androidx.work:work-testing:2.10.0")
 
-    testImplementation("org.robolectric:robolectric:4.13")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 
     testImplementation("io.mockk:mockk:1.13.12")
 
