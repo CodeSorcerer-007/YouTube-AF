@@ -91,7 +91,8 @@ fun ShieldDetailsSheet(
     onRefreshPageClick: () -> Unit,
     onShareClick: () -> Unit,
     onOpenSettingsClick: () -> Unit,
-    onDismissRequest: () -> Unit
+    onDismissRequest: () -> Unit,
+    filterUpdateMessage: String? = null
 ) {
     val semanticColors = LocalAFSemanticColors.current
     val haptic = LocalHapticFeedback.current
@@ -356,9 +357,9 @@ fun ShieldDetailsSheet(
                             shape = RoundedCornerShape(50),
                             color = semanticColors.shieldGreen.copy(alpha = 0.14f),
                             border = BorderStroke(0.8.dp, semanticColors.shieldGreen.copy(alpha = 0.38f)),
-                            modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                                 Text(
                                     text = stringResource(R.string.action_update_rules),
                                     style = MaterialTheme.typography.labelSmall,
@@ -367,6 +368,15 @@ fun ShieldDetailsSheet(
                             }
                         }
                     }
+                }
+
+                if (!filterUpdateMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = filterUpdateMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semanticColors.shieldGreen
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -477,6 +487,8 @@ private fun SheetActionButton(
     val shape = RoundedCornerShape(12.dp)
 
     Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
         shape = shape,
         color = cardBg,
         border = BorderStroke(0.8.dp, cardBorder),
@@ -485,15 +497,7 @@ private fun SheetActionButton(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                this.shape = shape
-                this.clip = true
             }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick
-            )
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

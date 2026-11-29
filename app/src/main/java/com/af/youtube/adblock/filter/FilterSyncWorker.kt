@@ -24,7 +24,11 @@ class FilterSyncWorker(
         return syncResult.fold(
             onSuccess = { Result.success() },
             onFailure = { err ->
-                if (err is IOException && runAttemptCount < 3) Result.retry() else Result.failure()
+                if ((err is IOException || err is RetryableFilterHttpException) && runAttemptCount < 3) {
+                    Result.retry()
+                } else {
+                    Result.failure()
+                }
             }
         )
     }

@@ -1,6 +1,5 @@
 package com.af.youtube.ui.viewmodel
 
-import android.graphics.Rect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -19,14 +18,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class MiniplayerState(
-    val title: String = "",
-    val author: String = "",
-    val isPlaying: Boolean = false,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L
-)
-
 data class MainUiState(
     val webProgress: Int = 0,
     val webErrorDescription: String? = null,
@@ -38,20 +29,19 @@ data class MainUiState(
     val showShieldSheet: Boolean = false,
     val showPlaybackOptionsSheet: Boolean = false,
     val isUpdatingFilters: Boolean = false,
-    val miniplayerState: MiniplayerState = MiniplayerState(),
+    val filterUpdateMessage: String? = null,
     val isWatchPage: Boolean = false,
     val isShortsPage: Boolean = false,
     val isVideoPlaying: Boolean = false,
     val isVerticalVideo: Boolean = false,
     val isMiniPlayer: Boolean = false,
     val isHtml5Fullscreen: Boolean = false,
-    val controlsVisible: Boolean = false,
     val showFullscreenPill: Boolean = false,
     val userManuallyExitedFullscreen: Boolean = false,
     val canGoBack: Boolean = false,
+    val isAtRootHome: Boolean = true,
     val hasOpenOverlay: Boolean = false,
-    val bottomNavHeightDp: Float = 56f,
-    val playerRect: Rect? = null
+    val bottomNavHeightDp: Float = 56f
 )
 
 class MainViewModel(
@@ -82,10 +72,8 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val filterListStatuses: StateFlow<List<FilterListStatus>> = filterProvider.statusFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val playbackSnapshot: StateFlow<PlaybackSnapshot> = playbackSessionManager.snapshotFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, PlaybackSnapshot())
 
     fun onWebProgressChanged(progress: Int) {
         _uiState.update { it.copy(webProgress = progress) }
@@ -109,9 +97,13 @@ class MainViewModel(
         }
     }
 
-    fun setCanGoBack(canGoBack: Boolean) {
+    fun setUrlNavigationState(canGoBack: Boolean, isAtRootHome: Boolean) {
         _uiState.update { current ->
-            if (current.canGoBack == canGoBack) current else current.copy(canGoBack = canGoBack)
+            if (current.canGoBack == canGoBack && current.isAtRootHome == isAtRootHome) {
+                current
+            } else {
+                current.copy(canGoBack = canGoBack, isAtRootHome = isAtRootHome)
+            }
         }
     }
 
@@ -123,38 +115,30 @@ class MainViewModel(
         _uiState.update { it.copy(showPlaybackOptionsSheet = visible) }
     }
 
+    fun clearFilterUpdateMessage() {
+        _uiState.update { it.copy(filterUpdateMessage = null) }
+    }
+
     fun updateFiltersOnline() {
+        if (_uiState.value.isUpdatingFilters) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isUpdatingFilters = true) }
-            filterProvider.updateFiltersOnline()
-            _uiState.update { it.copy(isUpdatingFilters = false) }
-        }
-    }
-
-    fun onMiniplayerStateUpdated(
-        title: String,
-        author: String,
-        isPlaying: Boolean,
-        positionMs: Long,
-        durationMs: Long
-    ) {
-        _uiState.update { current ->
-            current.copy(
-                miniplayerState = MiniplayerState(
-                    title = title.ifBlank { current.miniplayerState.title },
-                    author = author.ifBlank { current.miniplayerState.author },
-                    isPlaying = isPlaying,
-                    positionMs = positionMs,
-                    durationMs = durationMs
+            _uiState.update { it.copy(isUpdatingFilters = true, filterUpdateMessage = null) }
+            try {
+                val result = filterProvider.updateFiltersOnline()
+                val msg = result.fold(
+                    onSuccess = { count -> "Synced ($count rules active)" },
+                    onFailure = { err -> err.message?.takeIf { it.isNotBlank() }?.let { "Update failed: $it" } ?: "Update failed" }
                 )
-            )
+                _uiState.update { it.copy(filterUpdateMessage = msg) }
+            } finally {
+                _uiState.update { it.copy(isUpdatingFilters = false) }
+            }
         }
     }
 
-    fun onMinimizedPlayingUpdated(isPlaying: Boolean) {
-        _uiState.update { current ->
-            current.copy(miniplayerState = current.miniplayerState.copy(isPlaying = isPlaying))
-        }
+    fun setMinimizedPlayingOptimistic(isPlaying: Boolean) {
+        if (_uiState.value.minimizedSlot == null) return
+        playbackSessionManager.updatePlayingFlag(isPlaying, playbackSnapshot.value.isVerticalVideo)
     }
 
     fun onLayoutStateChanged(
@@ -164,7 +148,6 @@ class MainViewModel(
         isWatchPage: Boolean,
         isVertical: Boolean,
         isShortsPage: Boolean,
-        controlsVisible: Boolean,
         hasOpenOverlay: Boolean = false
     ) {
         _uiState.update { current ->
@@ -175,7 +158,6 @@ class MainViewModel(
                 isWatchPage = isWatchPage,
                 isVerticalVideo = isVertical,
                 isShortsPage = isShortsPage,
-                controlsVisible = controlsVisible,
                 hasOpenOverlay = hasOpenOverlay
             )
         }
@@ -183,19 +165,17 @@ class MainViewModel(
 
     fun forceExitHtml5Fullscreen() {
         _uiState.update { current ->
-            if (!current.isHtml5Fullscreen) current else current.copy(isHtml5Fullscreen = false)
+            if (!current.isHtml5Fullscreen && !current.showFullscreenPill) {
+                current
+            } else {
+                current.copy(isHtml5Fullscreen = false, showFullscreenPill = false)
+            }
         }
     }
 
     fun onBottomNavHeightChanged(heightDp: Float) {
         _uiState.update { current ->
             if (current.bottomNavHeightDp == heightDp) current else current.copy(bottomNavHeightDp = heightDp)
-        }
-    }
-
-    fun onPlayerRectChanged(rect: Rect?) {
-        _uiState.update { current ->
-            if (current.playerRect == rect) current else current.copy(playerRect = rect)
         }
     }
 
@@ -209,8 +189,12 @@ class MainViewModel(
                 isWatchPage = false,
                 isShortsPage = false,
                 isMiniPlayer = false,
-                miniplayerState = current.miniplayerState.copy(isPlaying = current.isVideoPlaying),
-                webErrorDescription = null
+                isHtml5Fullscreen = false,
+                showFullscreenPill = false,
+                userManuallyExitedFullscreen = false,
+                hasOpenOverlay = false,
+                webErrorDescription = null,
+                failingErrorUrl = null
             )
         }
     }
@@ -223,18 +207,21 @@ class MainViewModel(
                 activeSlot = mSlot,
                 isWatchPage = true,
                 isShortsPage = false,
-                isVideoPlaying = current.miniplayerState.isPlaying,
-                webErrorDescription = null
+                isMiniPlayer = false,
+                isHtml5Fullscreen = false,
+                showFullscreenPill = false,
+                userManuallyExitedFullscreen = false,
+                hasOpenOverlay = false,
+                isVideoPlaying = playbackSnapshot.value.isPlaying,
+                webErrorDescription = null,
+                failingErrorUrl = null
             )
         }
     }
 
     fun dismissMinimizedPlayer() {
         _uiState.update { current ->
-            current.copy(
-                minimizedSlot = null,
-                miniplayerState = current.miniplayerState.copy(isPlaying = false)
-            )
+            if (current.minimizedSlot == null) current else current.copy(minimizedSlot = null)
         }
     }
 

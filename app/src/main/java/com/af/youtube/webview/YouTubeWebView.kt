@@ -1,9 +1,12 @@
 package com.af.youtube.webview
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Color
 import android.graphics.Rect
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -12,11 +15,13 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -32,6 +37,12 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext?.findActivity()
+    else -> null
+}
 
 interface LayoutStateListener {
     fun onLayoutStateChanged(
@@ -85,7 +96,9 @@ class YouTubeWebView(
     var onBottomNavHeightChangedListener: ((Float) -> Unit)? = null,
     var onUrlChangedListener: ((String) -> Unit)? = null,
     var onMainFrameErrorListener: ((errorCode: Int, description: String, failingUrl: String) -> Unit)? = null,
-    var onMainFrameRecoveredListener: (() -> Unit)? = null
+    var onMainFrameRecoveredListener: (() -> Unit)? = null,
+    var onFullscreenGestureUpdateListener: ((isBrightness: Boolean, percent: Int) -> Unit)? = null,
+    var onRenderProcessGoneListener: ((YouTubeWebView) -> Unit)? = null
 ) : WebView(context) {
 
     // Strip embedded-WebView markers so Google Account sign-in works natively
@@ -138,7 +151,22 @@ class YouTubeWebView(
     private var isFullscreenExtendedActive: Boolean = false
 
     @Volatile
+    private var isInAppMiniPlayerState: Boolean = false
+
+    val inAppMiniPlayerActive: Boolean
+        get() = isInAppMiniPlayerState
+
+    @Volatile
+    private var isPipModeState: Boolean = false
+
+    val pipModeActive: Boolean
+        get() = isPipModeState
+
+    @Volatile
     var isSwipeMinimizeEligible: Boolean = false
+
+    @Volatile
+    var isFullscreenEdgeGestureEligible: Boolean = false
 
     @Volatile
     var isMiniPlayerTouchLocked: Boolean = false
@@ -152,15 +180,29 @@ class YouTubeWebView(
     @Volatile
     private var playerBottomCssPx: Float = 266f
 
+    @Volatile
+    private var viewportCssWidth: Float = 0f
+
     private var customWebViewClient: YouTubeWebViewClient? = null
+    private var customWebChromeClient: YouTubeWebChromeClient? = null
+    private var configScriptHandler: ScriptHandler? = null
+
     @Volatile
     private var lastRealWindowVisibility: Int = View.VISIBLE
     private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
-    private var swipeDownStartX: Float = 0f
-    private var swipeDownStartY: Float = 0f
+    private var swipeDownStartRawX: Float = 0f
+    private var swipeDownStartRawY: Float = 0f
     private var isDraggingToMinimize: Boolean = false
     private var minimizeGestureRejected: Boolean = false
     private var minimizeVelocityTracker: VelocityTracker? = null
+    private val fullscreenEdgeGestureHelper: FullscreenEdgeGestureHelper = FullscreenEdgeGestureHelper(
+        hostView = this,
+        isEnabled = { isFullscreenEdgeGestureEligible && !isSwipeMinimizeEligible },
+        onHapticTick = { performHaptic(HapticKind.TICK) },
+        onGestureUpdate = { isBrightness, percent ->
+            onFullscreenGestureUpdateListener?.invoke(isBrightness, percent)
+        }
+    )
 
     init {
         configureSecureSettings(initialDesktopMode, initialIsDarkAppearance)
@@ -181,40 +223,67 @@ class YouTubeWebView(
                 minimizeVelocityTracker = null
                 onMinimizeDragEndListener?.invoke(false)
             }
-            return super.dispatchTouchEvent(ev)
+            return fullscreenEdgeGestureHelper.dispatchTouchEvent(ev) { forwarded ->
+                super.dispatchTouchEvent(forwarded)
+            }
         }
+
+        fullscreenEdgeGestureHelper.reset()
 
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 isDraggingToMinimize = false
                 minimizeGestureRejected = false
-                val topPx = playerTopCssPx * density
-                val bottomPx = if (playerBottomCssPx > playerTopCssPx + 60f) {
-                    playerBottomCssPx * density
-                } else {
-                    270f * density
-                }
-                val inPlayerBox = ev.y >= (topPx.coerceAtLeast(16f * density)) && ev.y <= bottomPx
-                if (ev.pointerCount == 1 && inPlayerBox) {
-                    swipeDownStartX = ev.x
-                    swipeDownStartY = ev.y
-                    minimizeVelocityTracker?.recycle()
-                    minimizeVelocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                swipeDownStartRawX = ev.rawX
+                swipeDownStartRawY = ev.rawY
+
+                if (ev.pointerCount == 1) {
+                    val cssScale = if (viewportCssWidth > 0f && width > 0) {
+                        width.toFloat() / viewportCssWidth
+                    } else {
+                        density
+                    }
+                    val topPx = playerTopCssPx * cssScale
+                    val bottomPx = if (playerBottomCssPx > playerTopCssPx + 60f) {
+                        playerBottomCssPx * cssScale
+                    } else {
+                        270f * density
+                    }
+                    val inPlayerBox = ev.y >= (topPx.coerceAtLeast(16f * density)) && ev.y <= bottomPx
+                    if (inPlayerBox) {
+                        minimizeVelocityTracker?.recycle()
+                        minimizeVelocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                    } else {
+                        minimizeGestureRejected = true
+                    }
                 } else {
                     minimizeGestureRejected = true
                 }
                 return super.dispatchTouchEvent(ev)
             }
 
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (isDraggingToMinimize) {
+                    isDraggingToMinimize = false
+                    minimizeVelocityTracker?.recycle()
+                    minimizeVelocityTracker = null
+                    onMinimizeDragEndListener?.invoke(false)
+                }
+                minimizeGestureRejected = true
+                return super.dispatchTouchEvent(ev)
+            }
+
             MotionEvent.ACTION_MOVE -> {
-                minimizeVelocityTracker?.addMovement(ev)
                 if (ev.pointerCount > 1) {
                     minimizeGestureRejected = true
+                    return super.dispatchTouchEvent(ev)
                 }
-                val dx = ev.x - swipeDownStartX
-                val dy = ev.y - swipeDownStartY
+                val dx = ev.rawX - swipeDownStartRawX
+                val dy = ev.rawY - swipeDownStartRawY
 
+                // Portrait watch swipe-down to minimize (screen-space raw coords prevent translationY feedback)
+                minimizeVelocityTracker?.addMovement(ev)
                 if (!isDraggingToMinimize && !minimizeGestureRejected) {
                     when {
                         dy < -touchSlop -> minimizeGestureRejected = true
@@ -242,7 +311,7 @@ class YouTubeWebView(
                     minimizeVelocityTracker?.addMovement(ev)
                     minimizeVelocityTracker?.computeCurrentVelocity(1000)
                     val velocityY = minimizeVelocityTracker?.yVelocity ?: 0f
-                    val dy = (ev.y - swipeDownStartY).coerceAtLeast(0f)
+                    val dy = (ev.rawY - swipeDownStartRawY).coerceAtLeast(0f)
                     val shouldMinimize = (ev.actionMasked == MotionEvent.ACTION_UP) &&
                         (dy >= 92f * density || (dy >= 34f * density && velocityY >= 620f * density))
                     isDraggingToMinimize = false
@@ -259,6 +328,12 @@ class YouTubeWebView(
             }
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    fun ensureBackgroundVisibilityAlive() {
+        if (lastRealWindowVisibility != View.VISIBLE && keepBackgroundAudioAlive) {
+            super.onWindowVisibilityChanged(View.VISIBLE)
+        }
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
@@ -283,10 +358,28 @@ class YouTubeWebView(
         }
     }
 
-    private fun buildThemeCookie(isLight: Boolean): String {
+    private fun buildThemeCookie(isLight: Boolean, existingCookieHeader: String? = null): String {
         val tz = Uri.encode(TimeZone.getDefault().id)
         val f6 = if (isLight) "80000" else "400"
-        return "PREF=f6=$f6&tz=$tz; path=/; domain=.youtube.com"
+        val existingPref = existingCookieHeader
+            ?.split(';')
+            ?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("PREF=") }
+            ?.removePrefix("PREF=")
+            .orEmpty()
+        val params = LinkedHashMap<String, String>()
+        if (existingPref.isNotBlank()) {
+            for (part in existingPref.split('&')) {
+                val eq = part.indexOf('=')
+                if (eq > 0) {
+                    params[part.substring(0, eq)] = part.substring(eq + 1)
+                }
+            }
+        }
+        params["f6"] = f6
+        params["tz"] = tz
+        val merged = params.entries.joinToString("&") { "${it.key}=${it.value}" }
+        return "PREF=$merged; path=/; domain=.youtube.com"
     }
 
     private fun configureSecureSettings(desktopMode: Boolean, isDarkAppearance: Boolean) {
@@ -313,10 +406,10 @@ class YouTubeWebView(
 
         applyWebViewDarkening(isDarkAppearance)
 
-        val prefCookie = buildThemeCookie(!isDarkAppearance)
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(this, true)
+        val prefCookie = buildThemeCookie(!isDarkAppearance, runCatching { cookieManager.getCookie("https://m.youtube.com") }.getOrNull())
         try {
             cookieManager.setCookie("https://m.youtube.com", prefCookie)
             cookieManager.setCookie("https://www.youtube.com", prefCookie)
@@ -350,15 +443,24 @@ class YouTubeWebView(
             },
             onMainFrameRecoveredCallback = {
                 post { onMainFrameRecoveredListener?.invoke() }
+            },
+            onRenderProcessGoneCallback = {
+                post { onRenderProcessGoneListener?.invoke(this) }
             }
         )
         customWebViewClient = client
         webViewClient = client
-        webChromeClient = YouTubeWebChromeClient(
+        val chromeClient = YouTubeWebChromeClient(
             context = context,
             fullscreenListener = fullscreenListener,
             pageLoadListener = pageLoadListener
         )
+        customWebChromeClient = chromeClient
+        webChromeClient = chromeClient
+    }
+
+    fun forceHideCustomView() {
+        customWebChromeClient?.forceHideCustomView()
     }
 
     private fun isTrustedOriginUri(raw: String): Boolean {
@@ -404,24 +506,32 @@ class YouTubeWebView(
     private fun setupDocumentStartScript() {
         try {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                refreshDocumentStartConfig()
                 val scriptlet = YouTubeWebViewClient.loadShieldScriptlet(context)
                 if (scriptlet.isNotEmpty()) {
-                    val bootstrap = YouTubeWebViewClient.buildConfigJs(engine, this) + "\n" + scriptlet
                     WebViewCompat.addDocumentStartJavaScript(
                         this,
-                        bootstrap,
-                        setOf(
-                            "https://youtube.com",
-                            "https://*.youtube.com",
-                            "https://youtube-nocookie.com",
-                            "https://*.youtube-nocookie.com"
-                        )
+                        scriptlet,
+                        YOUTUBE_ALLOWED_ORIGINS
                     )
                 }
             }
         } catch (e: Exception) {
             Log.w("AFShields", "DocumentStartScript registration skipped: ${e.message}")
         }
+    }
+
+    private fun refreshDocumentStartConfig() {
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                configScriptHandler?.remove()
+                configScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+                    this,
+                    YouTubeWebViewClient.buildConfigJs(engine, this),
+                    YOUTUBE_ALLOWED_ORIGINS
+                )
+            }
+        } catch (_: Exception) { }
     }
 
     private fun handleBridgePayload(rawJson: String) {
@@ -434,13 +544,15 @@ class YouTubeWebView(
                 val category = runCatching { BlockCategory.valueOf(catName) }
                     .getOrDefault(BlockCategory.ADVERTISEMENT)
                 if (reason.isNotBlank()) {
-                    statsRepository.recordBlockedRequest(
-                        url = reason,
-                        domain = domain,
-                        resourceType = ResourceType.OTHER,
-                        rule = "Scriptlet:$reason",
-                        category = category
-                    )
+                    post {
+                        statsRepository.recordBlockedRequest(
+                            url = reason,
+                            domain = domain,
+                            resourceType = ResourceType.OTHER,
+                            rule = "Scriptlet:$reason",
+                            category = category
+                        )
+                    }
                 }
             }
             "player_bounds" -> {
@@ -448,23 +560,34 @@ class YouTubeWebView(
                 val top = json.optDouble("top", 0.0).toFloat()
                 val right = json.optDouble("right", 0.0).toFloat()
                 val bottom = json.optDouble("bottom", 0.0).toFloat()
+                val viewportW = json.optDouble("viewportW", 0.0).toFloat()
                 playerTopCssPx = top.coerceAtLeast(0f)
                 playerBottomCssPx = bottom.coerceAtLeast(0f)
-
-                val density = resources.displayMetrics.density.coerceAtLeast(1f)
-                val rect = if (right - left > 40f && bottom - top > 40f) {
-                    val loc = IntArray(2)
-                    getLocationOnScreen(loc)
-                    Rect(
-                        loc[0] + (left * density).roundToInt(),
-                        loc[1] + (top * density).roundToInt(),
-                        loc[0] + (right * density).roundToInt(),
-                        loc[1] + (bottom * density).roundToInt()
-                    )
-                } else {
-                    null
+                if (viewportW > 80f) {
+                    viewportCssWidth = viewportW
                 }
-                post { onPlayerRectChangedListener?.invoke(rect) }
+
+                post {
+                    val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                    val scale = if (viewportCssWidth > 80f && width > 0) {
+                        width.toFloat() / viewportCssWidth
+                    } else {
+                        density
+                    }
+                    val rect = if (right - left > 40f && bottom - top > 40f) {
+                        val loc = IntArray(2)
+                        getLocationOnScreen(loc)
+                        Rect(
+                            loc[0] + (left * scale).roundToInt(),
+                            loc[1] + (top * scale).roundToInt(),
+                            loc[0] + (right * scale).roundToInt(),
+                            loc[1] + (bottom * scale).roundToInt()
+                        )
+                    } else {
+                        null
+                    }
+                    onPlayerRectChangedListener?.invoke(rect)
+                }
             }
             "bottom_nav_height" -> {
                 val heightCss = json.optDouble("height", 0.0).toFloat().coerceIn(0f, 120f)
@@ -584,14 +707,15 @@ class YouTubeWebView(
         setBackgroundColor(bgColor)
         applyWebViewDarkening(isDarkAppearance)
 
-        val prefCookie = buildThemeCookie(isLight)
+        val cookieManager = CookieManager.getInstance()
+        val prefCookie = buildThemeCookie(isLight, runCatching { cookieManager.getCookie("https://m.youtube.com") }.getOrNull())
         try {
-            val cookieManager = CookieManager.getInstance()
             cookieManager.setCookie("https://m.youtube.com", prefCookie)
             cookieManager.setCookie("https://www.youtube.com", prefCookie)
             cookieManager.flush()
         } catch (_: Exception) { }
 
+        refreshDocumentStartConfig()
         val polarityChanged = lastIsLightPolarity != isLight
         lastIsLightPolarity = isLight
 
@@ -622,6 +746,7 @@ class YouTubeWebView(
     }
 
     fun setShieldsEnabled(enabled: Boolean) {
+        refreshDocumentStartConfig()
         evaluateJavascript(
             "window.__af_shields_enabled = $enabled; if (typeof window.__af_set_shields_enabled === 'function') { window.__af_set_shields_enabled($enabled); }",
             null
@@ -638,6 +763,7 @@ class YouTubeWebView(
     }
 
     fun setCosmeticFilterEnabled(enabled: Boolean) {
+        refreshDocumentStartConfig()
         evaluateJavascript(
             "window.__af_cosmetic_enabled = $enabled; if (typeof window.__af_set_cosmetic_enabled === 'function') { window.__af_set_cosmetic_enabled($enabled); }",
             null
@@ -655,6 +781,7 @@ class YouTubeWebView(
 
     fun updateSponsorBlockEnabled(enabled: Boolean) {
         isSponsorBlockActive = enabled
+        refreshDocumentStartConfig()
         evaluateJavascript(
             "if (typeof window.__af_set_sponsorblock_enabled === 'function') { window.__af_set_sponsorblock_enabled($enabled); }",
             null
@@ -663,6 +790,7 @@ class YouTubeWebView(
 
     fun setVideoQuality(qualityCode: String) {
         preferredQualityCode = qualityCode
+        refreshDocumentStartConfig()
         evaluateJavascript(
             "if (typeof window.__af_set_preferred_quality === 'function') { window.__af_set_preferred_quality('$qualityCode'); }",
             null
@@ -672,6 +800,7 @@ class YouTubeWebView(
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.25f, 3.0f)
         preferredPlaybackSpeed = clamped
+        refreshDocumentStartConfig()
         evaluateJavascript(
             "if (typeof window.__af_set_playback_speed === 'function') { window.__af_set_playback_speed($clamped); } else { var v = document.querySelector('video'); if (v) v.playbackRate = $clamped; }",
             null
@@ -766,12 +895,14 @@ class YouTubeWebView(
         settings.builtInZoomControls = enabled
         settings.displayZoomControls = false
         setInitialScale(0)
+        refreshDocumentStartConfig()
         evaluateJavascript(
             "window.__af_desktop_mode = $enabled; if (typeof window.__af_set_desktop_mode === 'function') { window.__af_set_desktop_mode($enabled); }",
             null
         )
 
         val currentUrl = url ?: return
+        if (currentUrl == "about:blank") return
         if (enabled && currentUrl.contains("m.youtube.com")) {
             loadUrl(currentUrl.replace("m.youtube.com", "www.youtube.com"))
         } else if (!enabled && currentUrl.contains("www.youtube.com")) {
@@ -786,6 +917,8 @@ class YouTubeWebView(
     }
 
     fun setPipMode(active: Boolean) {
+        isPipModeState = active
+        refreshDocumentStartConfig()
         evaluateJavascript(
             "window.__af_pip_active = $active; if (typeof window.__af_set_pip_mode === 'function') { window.__af_set_pip_mode($active); } else { document.documentElement.classList.toggle('af-pip-mode', $active); if (document.body) document.body.classList.toggle('af-pip-mode', $active); }",
             null
@@ -793,7 +926,9 @@ class YouTubeWebView(
     }
 
     fun setInAppMiniPlayer(active: Boolean) {
+        isInAppMiniPlayerState = active
         isMiniPlayerTouchLocked = active
+        refreshDocumentStartConfig()
         evaluateJavascript(
             "window.__af_inapp_miniplayer = $active; if (typeof window.__af_set_inapp_miniplayer === 'function') { window.__af_set_inapp_miniplayer($active); } else { document.documentElement.classList.toggle('af-inapp-miniplayer', $active); if (document.body) document.body.classList.toggle('af-inapp-miniplayer', $active); }",
             null
@@ -844,10 +979,19 @@ class YouTubeWebView(
 
     fun parkAndSilence() {
         isMiniPlayerTouchLocked = false
+        isInAppMiniPlayerState = false
+        isPipModeState = false
         keepBackgroundAudioAlive = false
+        isFullscreenExtendedActive = false
+        fullscreenEdgeGestureHelper.reset()
+        lastVisualRole = ""
+        playerTopCssPx = 48f
+        playerBottomCssPx = 266f
+        viewportCssWidth = 0f
         pausePlaybackExplicitly()
         setInAppMiniPlayer(false)
         setFullscreenExtendedMode(false)
+        customWebViewClient?.resetCommittedState()
         customWebViewClient?.pendingClearHistoryOnCommit = true
         clearHistory()
         loadUrl("about:blank")
@@ -908,7 +1052,7 @@ class YouTubeWebView(
         evaluateJavascript(
             """
             (function() {
-                var closeBtn = document.querySelector('ytm-miniplayer button[aria-label*="Close" i], .ytm-miniplayer button[aria-label*="Close" i], button.ytm-miniplayer-close, [aria-label*="Close player" i], [aria-label*="Close miniplayer" i]');
+                var closeBtn = document.querySelector('ytm-miniplayer button[aria-label*="Close" i], .ytm-miniplayer button[aria-label*="Close" i], ytd-miniplayer button[aria-label*="Close" i], ytd-miniplayer #close-button button, button.ytm-miniplayer-close, [aria-label*="Close player" i], [aria-label*="Close miniplayer" i]');
                 if (closeBtn) {
                     closeBtn.click();
                 } else {
@@ -921,8 +1065,12 @@ class YouTubeWebView(
         )
     }
 
-    fun openYouTubeHome() {
+    fun openYouTubeHome(clearHistoryOnLoad: Boolean = false) {
         customWebViewClient?.pendingOpenSearchOnFinish = false
+        if (clearHistoryOnLoad) {
+            customWebViewClient?.pendingClearHistoryOnCommit = true
+            clearHistory()
+        }
         loadUrl(if (isDesktopModeActive) YOUTUBE_DESKTOP_URL else YOUTUBE_MOBILE_URL)
     }
 
@@ -983,5 +1131,161 @@ class YouTubeWebView(
     companion object {
         const val YOUTUBE_MOBILE_URL = "https://m.youtube.com/"
         const val YOUTUBE_DESKTOP_URL = "https://www.youtube.com/"
+        private val YOUTUBE_ALLOWED_ORIGINS = setOf(
+            "https://youtube.com",
+            "https://*.youtube.com",
+            "https://youtube-nocookie.com",
+            "https://*.youtube-nocookie.com"
+        )
+    }
+}
+
+/**
+ * Shared edge vertical drag handler for fullscreen left-edge brightness and right-edge volume
+ * gestures. Used by both [YouTubeWebView] and the native HTML5 custom-view container so both
+ * fullscreen paths feel identical without swallowing edge taps or Edge-Back swipes.
+ */
+internal class FullscreenEdgeGestureHelper(
+    private val hostView: View,
+    private val isEnabled: () -> Boolean,
+    private val onHapticTick: () -> Unit,
+    private val onGestureUpdate: (isBrightness: Boolean, percent: Int) -> Unit
+) {
+    private enum class EdgeZone { NONE, LEFT, RIGHT }
+
+    private val touchSlop: Int = ViewConfiguration.get(hostView.context).scaledTouchSlop
+    private val audioManager: AudioManager? by lazy {
+        hostView.context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+
+    private var startRawX: Float = 0f
+    private var startRawY: Float = 0f
+    private var prevRawY: Float = 0f
+    private var armedZone: EdgeZone = EdgeZone.NONE
+    private var isDragging: Boolean = false
+    private var brightness: Float = -1f
+    private var brightnessBucket: Int = -1
+    private var audioStep: Int = -1
+    private var audioFloat: Float = 0f
+
+    fun reset() {
+        armedZone = EdgeZone.NONE
+        isDragging = false
+    }
+
+    fun dispatchTouchEvent(ev: MotionEvent, superDispatch: (MotionEvent) -> Boolean): Boolean {
+        if (!isEnabled()) {
+            reset()
+            return superDispatch(ev)
+        }
+
+        val density = hostView.resources.displayMetrics.density.coerceAtLeast(1f)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                reset()
+                startRawX = ev.rawX
+                startRawY = ev.rawY
+                prevRawY = ev.rawY
+                val width = hostView.width
+                val height = hostView.height
+                if (ev.pointerCount == 1 && width > 0 && height > 0) {
+                    val edgeWidthPx = 76f * density
+                    val topGuard = height * 0.10f
+                    val bottomGuard = height * 0.90f
+                    if (ev.y in topGuard..bottomGuard) {
+                        armedZone = when {
+                            ev.x <= edgeWidthPx -> EdgeZone.LEFT
+                            ev.x >= width - edgeWidthPx -> EdgeZone.RIGHT
+                            else -> EdgeZone.NONE
+                        }
+                        if (armedZone == EdgeZone.LEFT) {
+                            val existing = hostView.context.findActivity()?.window?.attributes?.screenBrightness ?: -1f
+                            brightness = if (existing >= 0f) existing else 0.5f
+                            brightnessBucket = (brightness * 10f).roundToInt()
+                        } else if (armedZone == EdgeZone.RIGHT) {
+                            audioManager?.let { mgr ->
+                                val maxVol = mgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                val curVol = mgr.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                audioFloat = curVol.toFloat() / maxVol.toFloat()
+                                audioStep = curVol
+                            }
+                        }
+                    }
+                }
+                return superDispatch(ev)
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                reset()
+                return superDispatch(ev)
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (ev.pointerCount > 1) {
+                    reset()
+                    return superDispatch(ev)
+                }
+                val dx = ev.rawX - startRawX
+                val dy = ev.rawY - startRawY
+                val stepDy = ev.rawY - prevRawY
+                prevRawY = ev.rawY
+
+                if (armedZone != EdgeZone.NONE) {
+                    if (!isDragging) {
+                        if (abs(dx) > touchSlop && abs(dx) >= abs(dy)) {
+                            armedZone = EdgeZone.NONE
+                        } else if (abs(dy) > touchSlop * 1.35f && abs(dy) > abs(dx) * 1.35f) {
+                            isDragging = true
+                            hostView.cancelLongPress()
+                            hostView.parent?.requestDisallowInterceptTouchEvent(true)
+                            val cancelEvent = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                            superDispatch(cancelEvent)
+                            cancelEvent.recycle()
+                        }
+                    }
+                    if (isDragging) {
+                        val travelHeight = hostView.height.coerceAtLeast(1) * 0.65f
+                        val deltaFrac = -stepDy / travelHeight
+                        if (armedZone == EdgeZone.LEFT) {
+                            brightness = (brightness + deltaFrac).coerceIn(0.02f, 1.0f)
+                            hostView.context.findActivity()?.window?.let { win ->
+                                val lp: WindowManager.LayoutParams = win.attributes
+                                lp.screenBrightness = brightness
+                                win.attributes = lp
+                            }
+                            val pct = (brightness * 100f).roundToInt()
+                            val bucket = pct / 10
+                            if (bucket != brightnessBucket) {
+                                brightnessBucket = bucket
+                                onHapticTick()
+                            }
+                            onGestureUpdate(true, pct)
+                        } else if (armedZone == EdgeZone.RIGHT) {
+                            audioManager?.let { mgr ->
+                                val maxVol = mgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                audioFloat = (audioFloat + deltaFrac).coerceIn(0f, 1f)
+                                val targetStep = (audioFloat * maxVol).roundToInt().coerceIn(0, maxVol)
+                                if (targetStep != audioStep) {
+                                    audioStep = targetStep
+                                    mgr.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+                                    onHapticTick()
+                                }
+                                val pct = (targetStep * 100f / maxVol).roundToInt()
+                                onGestureUpdate(false, pct)
+                            }
+                        }
+                        return true
+                    }
+                }
+                return superDispatch(ev)
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasDragging = isDragging
+                reset()
+                return if (wasDragging) true else superDispatch(ev)
+            }
+        }
+        return superDispatch(ev)
     }
 }

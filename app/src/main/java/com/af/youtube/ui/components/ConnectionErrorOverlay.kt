@@ -123,9 +123,6 @@ fun ConnectionErrorOverlay(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val settingsCd = stringResource(R.string.cd_open_settings)
-                    val retryCd = stringResource(R.string.action_retry)
-
                     OutlinedButton(
                         onClick = onOpenSettingsClick,
                         shape = RoundedCornerShape(12.dp),
@@ -134,7 +131,6 @@ fun ConnectionErrorOverlay(
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
-                            .semantics { contentDescription = settingsCd }
                     ) {
                         Icon(
                             imageVector = Icons.Default.Settings,
@@ -161,7 +157,6 @@ fun ConnectionErrorOverlay(
                         modifier = Modifier
                             .weight(1.1f)
                             .defaultMinSize(minHeight = 48.dp)
-                            .semantics { contentDescription = retryCd }
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,

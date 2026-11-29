@@ -76,7 +76,7 @@ object UrlPatternMatcher {
             clean.startsWith("//") -> clean.substring(2)
             else -> clean
         }
-        val host = afterScheme.substringBefore('/').substringBefore('?').substringBefore(':')
+        val host = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#').substringBefore(':')
         return host
     }
 }

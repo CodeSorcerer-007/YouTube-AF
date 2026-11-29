@@ -46,8 +46,15 @@ class YouTubeWebChromeClient(
     }
 
     override fun onHideCustomView() {
+        forceHideCustomView()
+    }
+
+    fun forceHideCustomView() {
         val oldView = customView
         val oldCallback = customViewCallback
+        if (oldView == null && oldCallback == null) {
+            return
+        }
         customView = null
         customViewCallback = null
 

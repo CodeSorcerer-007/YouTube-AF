@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class AFQuickTileService : TileService() {
@@ -36,21 +37,37 @@ class AFQuickTileService : TileService() {
             return
         }
 
+        val engine = provider.container.adBlockEngine
+        val stats = provider.container.statsRepository
         collectJob = s.launch {
-            provider.container.playbackSessionManager.snapshotFlow.collect { snap ->
-                val engine = provider.container.adBlockEngine
-                val stats = provider.container.statsRepository
-                val blocked = stats.adsBlockedFlow.value + stats.trackersBlockedFlow.value
+            combine(
+                provider.container.playbackSessionManager.snapshotFlow,
+                engine.isEnabledFlow,
+                stats.adsBlockedFlow,
+                stats.trackersBlockedFlow
+            ) { snap, shieldsEnabled, adsBlocked, trackersBlocked ->
+                TileRenderState(
+                    snap = snap,
+                    shieldsEnabled = shieldsEnabled,
+                    blocked = adsBlocked + trackersBlocked
+                )
+            }.collect { state ->
                 updateTile(
-                    isPlaying = snap.isPlaying,
-                    hasActive = snap.isActive,
-                    shieldsEnabled = engine.isEnabled,
-                    blocked = blocked,
-                    title = snap.title
+                    isPlaying = state.snap.isPlaying,
+                    hasActive = state.snap.isActive,
+                    shieldsEnabled = state.shieldsEnabled,
+                    blocked = state.blocked,
+                    title = state.snap.title
                 )
             }
         }
     }
+
+    private data class TileRenderState(
+        val snap: com.af.youtube.playback.PlaybackSnapshot,
+        val shieldsEnabled: Boolean,
+        val blocked: Long
+    )
 
     override fun onStopListening() {
         collectJob?.cancel()

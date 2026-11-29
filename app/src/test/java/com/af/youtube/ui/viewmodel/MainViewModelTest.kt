@@ -57,8 +57,9 @@ class MainViewModelTest {
         assertFalse(state.showShieldSheet)
         assertFalse(state.showPlaybackOptionsSheet)
         assertFalse(state.isUpdatingFilters)
+        assertNull(state.filterUpdateMessage)
+        assertTrue(state.isAtRootHome)
         assertEquals(56f, state.bottomNavHeightDp)
-        assertNull(state.playerRect)
     }
 
     @Test
@@ -79,19 +80,23 @@ class MainViewModelTest {
     fun minimizeExpandAndDismiss_manageSlotAllocationCleanly() {
         viewModel.onLayoutStateChanged(
             isMiniPlayer = false,
-            isFullscreen = false,
+            isFullscreen = true,
             isPlaying = true,
             isWatchPage = true,
             isVertical = false,
             isShortsPage = false,
-            controlsVisible = false
+            hasOpenOverlay = true
         )
-        viewModel.onMiniplayerStateUpdated(
+        playbackSessionManager.updateMediaState(
+            videoId = "vidA",
             title = "Video A",
             author = "Channel A",
+            videoUrl = "https://m.youtube.com/watch?v=vidA",
             isPlaying = true,
             positionMs = 15_000L,
-            durationMs = 60_000L
+            durationMs = 60_000L,
+            playbackSpeed = 1.0f,
+            isVertical = false
         )
 
         viewModel.minimizeVideo(currentActiveSlot = 0, nextSlot = 1)
@@ -100,7 +105,14 @@ class MainViewModelTest {
         assertEquals(1, minimized.activeSlot)
         assertTrue(minimized.slot1Allocated)
         assertFalse(minimized.isWatchPage)
-        assertTrue(minimized.miniplayerState.isPlaying)
+        assertFalse(minimized.isHtml5Fullscreen)
+        assertFalse(minimized.hasOpenOverlay)
+        assertTrue(viewModel.playbackSnapshot.value.isPlaying)
+
+        viewModel.setMinimizedPlayingOptimistic(false)
+        assertFalse(viewModel.playbackSnapshot.value.isPlaying)
+        viewModel.setMinimizedPlayingOptimistic(true)
+        assertTrue(viewModel.playbackSnapshot.value.isPlaying)
 
         viewModel.expandVideo()
         val expanded = viewModel.uiState.value
@@ -113,7 +125,6 @@ class MainViewModelTest {
         viewModel.dismissMinimizedPlayer()
         val dismissed = viewModel.uiState.value
         assertNull(dismissed.minimizedSlot)
-        assertFalse(dismissed.miniplayerState.isPlaying)
     }
 
     @Test
@@ -122,7 +133,11 @@ class MainViewModelTest {
         advanceUntilIdle()
         assertEquals(1, fakeFilterProvider.updateCount)
         assertFalse(viewModel.uiState.value.isUpdatingFilters)
+        assertEquals("Synced (1234 rules active)", viewModel.uiState.value.filterUpdateMessage)
         assertEquals(1234, viewModel.filterListStatuses.value.first().ruleCount)
+
+        viewModel.clearFilterUpdateMessage()
+        assertNull(viewModel.uiState.value.filterUpdateMessage)
 
         viewModel.selectSleepTimer(SleepTimerOption.MINUTES_30)
         assertEquals(SleepTimerOption.MINUTES_30, playbackSessionManager.snapshotFlow.value.sleepTimerOption)
@@ -137,7 +152,6 @@ class MainViewModelTest {
             isWatchPage = true,
             isVertical = false,
             isShortsPage = false,
-            controlsVisible = false,
             hasOpenOverlay = true
         )
         assertTrue(viewModel.uiState.value.hasOpenOverlay)
@@ -146,10 +160,12 @@ class MainViewModelTest {
         viewModel.forceExitHtml5Fullscreen()
         assertFalse(viewModel.uiState.value.isHtml5Fullscreen)
 
-        viewModel.setCanGoBack(true)
+        viewModel.setUrlNavigationState(canGoBack = true, isAtRootHome = false)
         assertTrue(viewModel.uiState.value.canGoBack)
-        viewModel.setCanGoBack(false)
+        assertFalse(viewModel.uiState.value.isAtRootHome)
+        viewModel.setUrlNavigationState(canGoBack = false, isAtRootHome = true)
         assertFalse(viewModel.uiState.value.canGoBack)
+        assertTrue(viewModel.uiState.value.isAtRootHome)
     }
 
     private class FakeFilterListProvider : FilterListProvider {

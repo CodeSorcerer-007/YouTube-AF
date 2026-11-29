@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -42,7 +44,7 @@ import com.af.youtube.playback.SleepTimerOption
 import com.af.youtube.ui.theme.LocalAFSemanticColors
 import com.af.youtube.ui.theme.TabularNumericStyle
 
-private val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f)
+val PLAYBACK_SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -92,7 +94,7 @@ fun PlaybackOptionsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SPEED_OPTIONS.forEach { speed ->
+                PLAYBACK_SPEED_OPTIONS.forEach { speed ->
                     val selected = kotlin.math.abs(currentSpeed - speed) < 0.05f
                     OptionPillChip(
                         label = "${speed}x",
@@ -154,7 +156,8 @@ fun PlaybackOptionsSheet(
                     border = BorderStroke(0.8.dp, semanticColors.hairline),
                     modifier = Modifier
                         .weight(1f)
-                        .clickable {
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable(role = Role.Button) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onToggleExtendedMode()
                         }
@@ -188,7 +191,8 @@ fun PlaybackOptionsSheet(
                     border = BorderStroke(0.8.dp, semanticColors.hairline),
                     modifier = Modifier
                         .weight(1f)
-                        .clickable {
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clickable(role = Role.Button) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onDismiss()
                             onEnterPip()

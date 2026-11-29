@@ -4,15 +4,15 @@
 
 <p>
   <strong>Privacy-first Android client for YouTube.</strong><br />
-  Four-layer on-device ad filtering, Jetpack Media3 background audio, hardware Picture-in-Picture, and Material 3 OLED &amp; Light interfaces in a 2.1 MB APK.
+  Four-layer on-device ad filtering, Jetpack Media3 background audio, hardware Picture-in-Picture, and Material 3 OLED &amp; Light interfaces in a 2.15 MB APK.
 </p>
 
 <p>
-  <a href="https://github.com/CodeSorcerer-007/YouTube-AF/releases/tag/v2.0.1">
-    <img src="https://img.shields.io/badge/Release-v2.0.1-D6193B?style=flat-square&logo=android&logoColor=white" alt="Release v2.0.1" />
+  <a href="https://github.com/CodeSorcerer-007/YouTube-AF/releases/tag/v2.0.2">
+    <img src="https://img.shields.io/badge/Release-v2.0.2-D6193B?style=flat-square&logo=android&logoColor=white" alt="Release v2.0.2" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%E2%80%9315_(API_26%E2%80%9335)-141417?style=flat-square" alt="Android 8.0 to 15" />
-  <img src="https://img.shields.io/badge/Signed_APK-2.1_MB-0B7A3B?style=flat-square" alt="Signed APK 2.1 MB" />
+  <img src="https://img.shields.io/badge/Signed_APK-2.15_MB-0B7A3B?style=flat-square" alt="Signed APK 2.15 MB" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-Apache_2.0-2C2C32?style=flat-square" alt="Apache 2.0 License" />
   </a>
@@ -27,7 +27,7 @@
 
 <br />
 
-<img src="docs/af-youtube-showcase.gif" alt="A/F YouTube v2.0.0 Showcase" width="864" />
+<img src="docs/af-youtube-showcase.gif" alt="A/F YouTube Showcase" width="864" />
 
 </div>
 
@@ -40,8 +40,8 @@
 | **Four-Layer Shields** | Pre-network `DomainTrie` + `$1p`/`$3p` + `$badfilter` interception (`shouldInterceptRequest` &amp; `ServiceWorkerClientCompat`), early CSS injection, scriptlet XHR/Fetch/JSON response pruning, and DOM `MutationObserver` cleanup. |
 | **Background Audio &amp; Media3** | `MediaPlaybackService` (`MediaSessionService` + `SimpleBasePlayer`) with cached thumbnail artwork, scrubbable shade seekbar, `-10s` / `+10s` actions, AudioFocus ducking, `ACTION_AUDIO_BECOMING_NOISY` pause, and screen-off `PARTIAL_WAKE_LOCK`. |
 | **Hardware Picture-in-Picture** | `MainActivity` PiP configuration with `sourceRectHint`, Android 12+ seamless resize, and `RemoteAction` transport buttons (`Play`/`Pause`, `-10s`, `+10s`). |
-| **Native OS Entry Points** | Quick Settings tile (`AFQuickTileService`), Launcher App Shortcuts (`Search`, `Resume`, `Shields`), Predictive Back (`enableOnBackInvokedCallback`), Adaptive + Monochrome icon, and `youtu.be` / `youtube.com` link handling. |
-| **Dual-Slot Miniplayer** | Instant minimize-to-bar (`InAppMiniplayerBar`) and fullscreen gesture controls (`NativePlayerGestureOverlay`) without reloading active video streams or home feeds. |
+| **Native OS Entry Points** | Quick Settings tile (`AFQuickTileService`), Launcher App Shortcuts (`Search`, `Resume` with timestamp recovery, `Shields`), Predictive Back (`enableOnBackInvokedCallback`), Adaptive + Monochrome icon, and sanitized `youtu.be` / `youtube.com` / `vnd.youtube://` links. |
+| **Dual-Slot Miniplayer** | Axis-locked swipe-down minimize-to-bar (`InAppMiniplayerBar`), shared fullscreen left-brightness / right-volume edge gestures (`FullscreenEdgeGestureHelper` + `NativePlayerGestureOverlay`), and portrait-to-landscape orientation recovery. |
 | **Material 3 Craft** | `OLED Black` (`#000000`), `Dark`, `Light`, and `System Default` modes with opt-in Dynamic Color, WCAG AA contrast tokens across light and dark polarities, tabular metrics, and verified Compose accessibility roles. |
 
 ---
@@ -72,16 +72,16 @@ app/src/main/java/com/af/youtube/
 ├── service/                         # MediaPlaybackService (Media3), AFQuickTileService, MediaArtworkCache
 ├── webview/                         # YouTubeWebView, YouTubeWebViewClient, YouTubeWebChromeClient
 └── ui/
-    ├── theme/                       # Color.kt, Type.kt, Theme.kt (LocalAFSemanticColors)
-    ├── viewmodel/MainViewModel.kt   # Unified UI state, dual-slot miniplayer & shield sheet state
-    ├── screens/                     # MainScreen.kt, SettingsScreen.kt
-    └── components/                  # LuxuryTopBar, SubtleShieldPill, ShieldDetailsSheet, InAppMiniplayerBar
+│   ├── theme/                       # Color.kt, Type.kt, Theme.kt (LocalAFSemanticColors)
+│   ├── viewmodel/MainViewModel.kt   # Unified UI state, dual-slot miniplayer & shield sheet state
+│   ├── screens/                     # MainScreen.kt, SettingsScreen.kt
+│   └── components/                  # LuxuryTopBar, SubtleShieldPill, ShieldDetailsSheet, InAppMiniplayerBar, PlaybackOptionsSheet
 ```
 
 ### Filter Engine Pipeline
 
 - **Network Stage (`AdBlockEngine`)**: Evaluates WebView resource requests and Service Worker fetches before network dispatch using a reversed-domain `DomainTrie`, token-bucket rule indexing, boundary-safe `DomainMatcher`, exception rules (`@@`), `$badfilter` overrides, and `$removeparam` tracking query sanitization (`?si=`, `?pp=`).
-- **Bundled + Optional Sync (`FilterListManager`)**: Ships offline with `easylist_youtube.txt`, `easyprivacy_trackers.txt`, and `youtube_shields_scriptlet.js` (`1,010` bundled rules active out of the box), plus optional unmetered conditional `ETag` / `If-Modified-Since` updates via `FilterSyncWorker`.
+- **Bundled + Optional Sync (`FilterListManager`)**: Ships offline with `easylist_youtube.txt` (`110` active rules), `easyprivacy_trackers.txt` (`13` active rules), and `youtube_shields_scriptlet.js` (`123` bundled network rules total), plus optional unmetered conditional `ETag` / `If-Modified-Since` updates via `FilterSyncWorker`.
 - **Cosmetic &amp; SponsorBlock Stage (`YouTubeWebView` + Scriptlet)**: Injects cosmetic CSS on `onPageStarted`, scrubs ad keys from player JSON/XHR/Fetch responses, fast-forwards ad breaks, cleans dynamic DOM promos via `MutationObserver`, and skips SponsorBlock segments when enabled.
 
 ### Technical Scope &amp; Limitations
@@ -93,11 +93,12 @@ app/src/main/java/com/af/youtube/
 
 ## Build &amp; Verification
 
-### Signed APK Verification (`v2.0.1`)
+### Signed APK Verification (`v2.0.2`)
 
-- **Application ID**: `com.af.youtube` (`versionCode` `3`, `minSdk` `26`, `targetSdk` `35`)
-- **Asset**: `AF-YouTube-v2.0.1.apk` (`2,131,557` bytes, R8 minification &amp; resource shrinking enabled)
-- **SHA-256**: `6D76B752EBEC95B84537D3D1EC881316F49AA37B8D70FA5661001035BA27E614`
+- **Application ID**: `com.af.youtube` (`versionCode` `4`, `minSdk` `26`, `targetSdk` `35`)
+- **Asset**: `AF-YouTube-v2.0.2.apk` (`2,151,354` bytes, R8 minification &amp; resource shrinking enabled)
+- **SHA-256**: `7663DA8A8E31070AE3FDF6631A1168FEE7ED9609B46DE0BA83B922D07AACAB09`
+- **APK Signer SHA-256**: `ff71b01944c2d1a295fd22479566e0b8b17f21b2d009dd964a8599f595365dee`
 
 ### Local Signing Setup
 
@@ -126,10 +127,11 @@ Equivalent environment variables: `AF_RELEASE_STORE_FILE`, `AF_RELEASE_STORE_PAS
 .\gradlew.bat connectedDebugAndroidTest
 ```
 
-Latest verified suite results (`v2.0.1`):
-- **Unit Tests (`testDebugUnitTest`)**: `35` passed, `0` failed across 8 test classes.
-- **Android Lint (`lintDebug`)**: `0` errors.
-- **Instrumented UI &amp; Accessibility (`connectedDebugAndroidTest`)**: `5` passed, `0` failed on Pixel 3a XL.
+Latest verified suite results (`v2.0.2`):
+- **Unit Tests (`testDebugUnitTest`)**: `35` passed, `0` failed, `0` skipped across `8` test classes.
+- **Android Lint (`lintDebug` &amp; `lintVitalRelease`)**: `0` errors.
+- **Instrumented UI &amp; Accessibility (`connectedDebugAndroidTest`)**: `5` passed, `0` failed, `0` skipped on Pixel 3a XL (Android 12).
+- **End-to-End ADB Hardware Suite &amp; Release Smoke Check**: `50/50` checks passed (`0` failed, `0` fatal crashes/ANRs/AF errors) + signed release APK (`v2.0.2`, `versionCode 4`) verified on Pixel 3a XL.
 
 ---
 

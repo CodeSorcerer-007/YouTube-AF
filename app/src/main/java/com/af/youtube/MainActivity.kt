@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -42,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -64,6 +66,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 enum class ScreenState {
     MAIN,
@@ -71,15 +74,17 @@ enum class ScreenState {
 }
 
 sealed interface IncomingActionEvent {
-    data class OpenUrl(val url: String, val nonce: Long = System.nanoTime()) : IncomingActionEvent
-    data class OpenSearch(val nonce: Long = System.nanoTime()) : IncomingActionEvent
-    data class OpenShields(val nonce: Long = System.nanoTime()) : IncomingActionEvent
+    val nonce: Long
+    data class OpenUrl(val url: String, override val nonce: Long = System.nanoTime()) : IncomingActionEvent
+    data class OpenSearch(override val nonce: Long = System.nanoTime()) : IncomingActionEvent
+    data class OpenShields(override val nonce: Long = System.nanoTime()) : IncomingActionEvent
 }
 
 class MainActivity : ComponentActivity(), PlaybackController {
 
     private val incomingActionState = mutableStateOf<IncomingActionEvent?>(null)
     private val isInPipModeState = mutableStateOf(false)
+    private val currentScreenState = mutableStateOf(ScreenState.MAIN)
 
     private var isVideoPlaying = false
     private var isVerticalVideo = false
@@ -88,10 +93,15 @@ class MainActivity : ComponentActivity(), PlaybackController {
     private var lastPipVerticalState: Boolean? = null
     private var lastPipRect: Rect? = null
     private var lastSavedHistoryEpoch = 0L
+    private var isPlaybackServiceForegroundStarted = false
 
     private var powerManager: PowerManager? = null
     private var activeWebView: YouTubeWebView? = null
     private var mediaControllerFuture: ListenableFuture<MediaController>? = null
+
+    private val isPipSupported: Boolean by lazy {
+        packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    }
 
     private val requestNotificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -151,11 +161,11 @@ class MainActivity : ComponentActivity(), PlaybackController {
             )
             val mainUiState by mainViewModel.uiState.collectAsStateWithLifecycle()
 
-            var currentScreen by remember { mutableStateOf(ScreenState.MAIN) }
+            var currentScreen by currentScreenState
             var settingsBackProgress by remember { mutableFloatStateOf(0f) }
             val coroutineScope = rememberCoroutineScope()
 
-            PredictiveBackHandler(enabled = currentScreen == ScreenState.SETTINGS) { progressFlow ->
+            PredictiveBackHandler(enabled = currentScreen == ScreenState.SETTINGS && !isInPipMode) { progressFlow ->
                 try {
                     progressFlow.collect { backEvent ->
                         settingsBackProgress = backEvent.progress
@@ -169,7 +179,8 @@ class MainActivity : ComponentActivity(), PlaybackController {
 
             AFYouTubeTheme(
                 themeMode = themeMode,
-                dynamicColorEnabled = dynamicColor
+                dynamicColorEnabled = dynamicColor,
+                hapticFeedbackEnabled = prefs?.hapticFeedbackEnabled ?: true
             ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -181,7 +192,7 @@ class MainActivity : ComponentActivity(), PlaybackController {
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
-                                        if (currentScreen == ScreenState.SETTINGS) {
+                                        if (currentScreen == ScreenState.SETTINGS && !isInPipMode) {
                                             val shift = -0.18f * size.width * (1f - settingsBackProgress)
                                             translationX = shift
                                         }
@@ -198,6 +209,11 @@ class MainActivity : ComponentActivity(), PlaybackController {
                                     autoFullscreenLandscape = prefs.autoFullscreenLandscape,
                                     desktopMode = prefs.desktopMode,
                                     incomingActionEvent = incomingAction,
+                                    onConsumeIncomingAction = { nonce ->
+                                        if (incomingActionState.value?.nonce == nonce) {
+                                            incomingActionState.value = null
+                                        }
+                                    },
                                     isInPipMode = isInPipMode,
                                     fullscreenExtendedMode = prefs.fullscreenExtendedMode,
                                     gestureControlsEnabled = prefs.gestureControlsEnabled,
@@ -241,7 +257,7 @@ class MainActivity : ComponentActivity(), PlaybackController {
                                     },
                                     onRequestEnterPip = { enterPipMode() },
                                     onWebViewAttached = { wv -> activeWebView = wv },
-                                    isMainScreenVisible = (currentScreen == ScreenState.MAIN),
+                                    isMainScreenVisible = (currentScreen == ScreenState.MAIN || isInPipMode),
                                     onNavigateToSettings = {
                                         settingsBackProgress = 0f
                                         currentScreen = ScreenState.SETTINGS
@@ -250,7 +266,7 @@ class MainActivity : ComponentActivity(), PlaybackController {
                             }
 
                             AnimatedVisibility(
-                                visible = currentScreen == ScreenState.SETTINGS,
+                                visible = currentScreen == ScreenState.SETTINGS && !isInPipMode,
                                 enter = slideInHorizontally(animationSpec = tween(260)) { it } + fadeIn(tween(180)),
                                 exit = slideOutHorizontally(animationSpec = tween(240)) { it } + fadeOut(tween(180))
                             ) {
@@ -321,6 +337,7 @@ class MainActivity : ComponentActivity(), PlaybackController {
                                         },
                                         filterLists = filterListStatuses,
                                         isUpdatingFilters = mainUiState.isUpdatingFilters,
+                                        filterUpdateMessage = mainUiState.filterUpdateMessage,
                                         onUpdateFiltersClick = mainViewModel::updateFiltersOnline,
                                         onClearPrivacyData = { clearCookies, clearStorage, clearCache ->
                                             activeWebView?.clearBrowsingPrivacyData(clearCookies, clearStorage, clearCache)
@@ -359,6 +376,14 @@ class MainActivity : ComponentActivity(), PlaybackController {
 
     override fun onStop() {
         super.onStop()
+        val container = (application as ContainerProvider).container
+        val snap = container.playbackSessionManager.snapshotFlow.value
+        if (snap.isActive && snap.videoUrl.contains("/watch")) {
+            val pos = snap.estimatedPositionMs()
+            container.applicationScope.launch {
+                container.userPreferences.saveLastPlayback(snap.videoUrl, snap.title, pos)
+            }
+        }
         mediaControllerFuture?.let { MediaController.releaseFuture(it) }
         mediaControllerFuture = null
     }
@@ -374,35 +399,87 @@ class MainActivity : ComponentActivity(), PlaybackController {
         val container = (application as ContainerProvider).container
         when (intent.action) {
             ACTION_SEARCH -> {
+                currentScreenState.value = ScreenState.MAIN
                 incomingActionState.value = IncomingActionEvent.OpenSearch()
                 return
             }
             ACTION_OPEN_SHIELDS -> {
+                currentScreenState.value = ScreenState.MAIN
                 incomingActionState.value = IncomingActionEvent.OpenShields()
                 return
             }
             ACTION_RESUME_LAST -> {
+                currentScreenState.value = ScreenState.MAIN
                 container.applicationScope.launch {
-                    val lastUrl = container.userPreferences.appPreferences.first().lastVideoUrl
-                    if (!lastUrl.isNullOrBlank()) {
-                        incomingActionState.value = IncomingActionEvent.OpenUrl(lastUrl)
+                    val lastPrefs = container.userPreferences.appPreferences.first()
+                    val normalized = normalizeYouTubeIntentUrl(lastPrefs.lastVideoUrl)
+                    if (!normalized.isNullOrBlank()) {
+                        val resumeUrl = appendResumeTimestamp(normalized, lastPrefs.lastVideoPositionMs)
+                        runOnUiThread {
+                            incomingActionState.value = IncomingActionEvent.OpenUrl(resumeUrl)
+                        }
                     }
                 }
                 return
             }
         }
 
-        val dataUrl = intent.dataString
+        val dataUrl = normalizeYouTubeIntentUrl(intent.dataString)
         if (!dataUrl.isNullOrBlank()) {
+            currentScreenState.value = ScreenState.MAIN
             incomingActionState.value = IncomingActionEvent.OpenUrl(dataUrl)
             return
         }
         if (intent.action == Intent.ACTION_SEND) {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
             YOUTUBE_URL_REGEX.find(sharedText)?.let { match ->
-                incomingActionState.value = IncomingActionEvent.OpenUrl(match.value)
+                val cleaned = match.value.trimEnd('.', ',', ')', ']', '>', '"', '\'', '!', '?', ';')
+                val normalized = normalizeYouTubeIntentUrl(cleaned)
+                if (!normalized.isNullOrBlank()) {
+                    currentScreenState.value = ScreenState.MAIN
+                    incomingActionState.value = IncomingActionEvent.OpenUrl(normalized)
+                }
             }
         }
+    }
+
+    private fun normalizeYouTubeIntentUrl(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val parsed = runCatching { Uri.parse(raw.trim()) }.getOrNull() ?: return null
+        val scheme = parsed.scheme?.lowercase(Locale.ROOT) ?: return null
+        if (scheme != "https" && scheme != "http") return null
+        val host = parsed.host?.lowercase(Locale.ROOT) ?: return null
+        val isTrustedYtHost = host == "youtube.com" ||
+            host.endsWith(".youtube.com") ||
+            host == "youtu.be"
+        if (!isTrustedYtHost) return null
+
+        val builder = parsed.buildUpon().scheme("https")
+        if (parsed.queryParameterNames.contains("si")) {
+            builder.clearQuery()
+            for (name in parsed.queryParameterNames) {
+                if (name == "si") continue
+                for (value in parsed.getQueryParameters(name)) {
+                    builder.appendQueryParameter(name, value)
+                }
+            }
+        }
+        return builder.build().toString()
+    }
+
+    private fun appendResumeTimestamp(url: String, positionMs: Long): String {
+        val resumeSec = positionMs / 1000L
+        if (resumeSec < 5L || !url.contains("/watch")) return url
+        val uri = Uri.parse(url)
+        val builder = uri.buildUpon().clearQuery()
+        for (name in uri.queryParameterNames) {
+            if (name == "t" || name == "start") continue
+            for (value in uri.getQueryParameters(name)) {
+                builder.appendQueryParameter(name, value)
+            }
+        }
+        builder.appendQueryParameter("t", "${resumeSec}s")
+        return builder.build().toString()
     }
 
     private fun checkNotificationPermission() {
@@ -423,8 +500,20 @@ class MainActivity : ComponentActivity(), PlaybackController {
         }
     }
 
-    private fun ensurePlaybackServiceRunning() {
+    private fun ensurePlaybackServiceRunning(requireForeground: Boolean) {
         connectMediaController()
+        if (requireForeground && !isPlaybackServiceForegroundStarted) {
+            isPlaybackServiceForegroundStarted = true
+            runCatching {
+                val intent = Intent(this, MediaPlaybackService::class.java).apply {
+                    action = MediaPlaybackService.ACTION_ENSURE_STARTED
+                }
+                ContextCompat.startForegroundService(this, intent)
+            }.onFailure { e ->
+                isPlaybackServiceForegroundStarted = false
+                Log.w("AFPlayback", "Failed to start MediaPlaybackService foreground: ${e.message}")
+            }
+        }
     }
 
     private fun updatePlaybackState(playing: Boolean, vertical: Boolean) {
@@ -441,7 +530,7 @@ class MainActivity : ComponentActivity(), PlaybackController {
             updatePipParams()
         }
         if (playing) {
-            ensurePlaybackServiceRunning()
+            ensurePlaybackServiceRunning(requireForeground = true)
         }
     }
 
@@ -468,7 +557,7 @@ class MainActivity : ComponentActivity(), PlaybackController {
             isVertical = isVerticalVideo
         )
         if (playing) {
-            ensurePlaybackServiceRunning()
+            ensurePlaybackServiceRunning(requireForeground = true)
             val now = System.currentTimeMillis()
             if (now - lastSavedHistoryEpoch >= 15_000L && videoUrl.contains("/watch")) {
                 lastSavedHistoryEpoch = now
@@ -481,9 +570,13 @@ class MainActivity : ComponentActivity(), PlaybackController {
 
     private fun clearMediaSessionAndNotification() {
         isVideoPlaying = false
+        isPlaybackServiceForegroundStarted = false
         activeWebView?.keepBackgroundAudioAlive = false
         (application as ContainerProvider).container.playbackSessionManager.clearSession()
         updatePipParams()
+        runCatching {
+            stopService(Intent(this, MediaPlaybackService::class.java))
+        }
     }
 
     private fun buildPipParams(): PictureInPictureParams {
@@ -551,6 +644,7 @@ class MainActivity : ComponentActivity(), PlaybackController {
     }
 
     private fun updatePipParams() {
+        if (!isPipSupported) return
         if (lastPipPlayingState == isVideoPlaying &&
             lastPipVerticalState == isVerticalVideo &&
             lastPipRect == playerBoundsRect
@@ -569,6 +663,7 @@ class MainActivity : ComponentActivity(), PlaybackController {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (!isPipSupported || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
         val screenInteractive = powerManager?.isInteractive != false
         if (isVideoPlaying && screenInteractive && !isInPictureInPictureMode) {
             enterPipMode()
@@ -576,11 +671,9 @@ class MainActivity : ComponentActivity(), PlaybackController {
     }
 
     private fun enterPipMode() {
+        if (!isPipSupported) return
         try {
-            val entered = enterPictureInPictureMode(buildPipParams())
-            if (entered) {
-                activeWebView?.setPipMode(true)
-            }
+            enterPictureInPictureMode(buildPipParams())
         } catch (e: Exception) {
             Log.w("AFPlayback", "Failed to enter PiP: ${e.message}")
         }
@@ -592,25 +685,25 @@ class MainActivity : ComponentActivity(), PlaybackController {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipModeState.value = isInPictureInPictureMode
-        activeWebView?.let { wv ->
-            wv.setPipMode(isInPictureInPictureMode)
-            if (!isInPictureInPictureMode) {
-                if (newConfig.orientation != Configuration.ORIENTATION_LANDSCAPE) {
-                    wv.exitPlayerFullscreen()
-                    wv.setFullscreenExtendedMode(false)
-                }
-                wv.forceVideoRepaint()
-            }
-        }
+        activeWebView?.setPipMode(isInPictureInPictureMode)
     }
 
     override fun executeCommand(command: PlaybackCommand) {
         runOnUiThread {
             val wv = activeWebView ?: return@runOnUiThread
             when (command) {
-                PlaybackCommand.Play -> wv.playPlaybackExplicitly()
+                PlaybackCommand.Play -> {
+                    wv.keepBackgroundAudioAlive = true
+                    wv.ensureBackgroundVisibilityAlive()
+                    ensurePlaybackServiceRunning(requireForeground = true)
+                    wv.playPlaybackExplicitly()
+                }
                 PlaybackCommand.Pause -> wv.pausePlaybackExplicitly()
-                PlaybackCommand.TogglePlay -> wv.togglePlaybackExplicitly()
+                PlaybackCommand.TogglePlay -> {
+                    wv.keepBackgroundAudioAlive = true
+                    wv.ensureBackgroundVisibilityAlive()
+                    wv.togglePlaybackExplicitly()
+                }
                 PlaybackCommand.Next -> wv.playNextTrack()
                 PlaybackCommand.Previous -> wv.playPreviousTrack()
                 is PlaybackCommand.SeekTo -> wv.seekToMs(command.positionMs)
@@ -629,6 +722,15 @@ class MainActivity : ComponentActivity(), PlaybackController {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (isFinishing && !isChangingConfigurations) {
+            isVideoPlaying = false
+            isPlaybackServiceForegroundStarted = false
+            activeWebView?.keepBackgroundAudioAlive = false
+            (application as ContainerProvider).container.playbackSessionManager.clearSession()
+            runCatching {
+                stopService(Intent(this, MediaPlaybackService::class.java))
+            }
+        }
         PlaybackManager.unregisterController(this)
         mediaControllerFuture?.let { MediaController.releaseFuture(it) }
         mediaControllerFuture = null

@@ -14,10 +14,14 @@ import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 class AdBlockEngine(
     private val statsRepository: AdBlockStatsRepository
 ) {
+    private val ruleLock = ReentrantReadWriteLock()
     private val blockedDomainTrie = DomainTrie()
     private val allowedDomainTrie = DomainTrie()
 
@@ -75,6 +79,12 @@ class AdBlockEngine(
     }
 
     fun clearRules() {
+        ruleLock.write {
+            clearRulesUnlocked()
+        }
+    }
+
+    private fun clearRulesUnlocked() {
         blockedDomainTrie.clear()
         allowedDomainTrie.clear()
         blockRules.clear()
@@ -86,7 +96,22 @@ class AdBlockEngine(
         initDefaultAllowlists()
     }
 
+    fun replaceRules(rules: Collection<AdBlockRule>) {
+        ruleLock.write {
+            clearRulesUnlocked()
+            for (rule in rules) {
+                addRuleUnlocked(rule)
+            }
+        }
+    }
+
     fun addRule(rule: AdBlockRule) {
+        ruleLock.write {
+            addRuleUnlocked(rule)
+        }
+    }
+
+    private fun addRuleUnlocked(rule: AdBlockRule) {
         when (rule) {
             is AdBlockRule.NetworkRule -> {
                 if (rule.isBadFilter) {
@@ -197,66 +222,68 @@ class AdBlockEngine(
         val effectiveOrigin = extractRefererHost(headers) ?: pageOriginHost.ifBlank { host }
         val resourceType = ResourceType.inferFromUrlAndHeaders(url, headers, isForMainFrame)
 
-        if (allowedDomainTrie.matches(host) && !isExplicitAdUrl(url)) {
-            return EvaluationResult.ALLOWED
-        }
-
-        for (allowRule in allowRules) {
-            if (!badFilterKeys.contains(allowRule.raw) &&
-                matchesRule(allowRule, url, host, effectiveOrigin, resourceType)
-            ) {
-                return EvaluationResult.ALLOWED
+        return ruleLock.read {
+            if (allowedDomainTrie.matches(host) && !isExplicitAdUrl(url)) {
+                return@read EvaluationResult.ALLOWED
             }
-        }
 
-        if (blockedDomainTrie.matches(host)) {
-            val matchedRule = (blockedDomainTrie.findTerminalRule(host) as? AdBlockRule.NetworkRule)
-                ?: AdBlockRule.NetworkRule(
-                    raw = "||$host^",
-                    pattern = host,
-                    isException = false,
-                    isDomainAnchor = true,
-                    domainTarget = host,
-                    compiledRegex = null,
-                    allowedResourceTypes = null,
-                    prohibitedDomains = null,
-                    applicableDomains = null
-                )
-            if (!badFilterKeys.contains(matchedRule.raw)) {
-                val category = categorizeBlockedUrl(url, host)
-                statsRepository.recordBlockedRequest(url, host, resourceType, matchedRule.raw, category)
-                return EvaluationResult.blocked(matchedRule, category, "Domain matches blocklist: $host")
+            for (allowRule in allowRules) {
+                if (!badFilterKeys.contains(allowRule.raw) &&
+                    matchesRule(allowRule, url, host, effectiveOrigin, resourceType)
+                ) {
+                    return@read EvaluationResult.ALLOWED
+                }
             }
-        }
 
-        val urlTokens = extractUrlTokens(url)
-        val testedRules = HashSet<AdBlockRule.NetworkRule>()
+            if (blockedDomainTrie.matches(host)) {
+                val matchedRule = (blockedDomainTrie.findTerminalRule(host) as? AdBlockRule.NetworkRule)
+                    ?: AdBlockRule.NetworkRule(
+                        raw = "||$host^",
+                        pattern = host,
+                        isException = false,
+                        isDomainAnchor = true,
+                        domainTarget = host,
+                        compiledRegex = null,
+                        allowedResourceTypes = null,
+                        prohibitedDomains = null,
+                        applicableDomains = null
+                    )
+                if (!badFilterKeys.contains(matchedRule.raw)) {
+                    val category = categorizeBlockedUrl(url, host)
+                    statsRepository.recordBlockedRequest(url, host, resourceType, matchedRule.raw, category)
+                    return@read EvaluationResult.blocked(matchedRule, category, "Domain matches blocklist: $host")
+                }
+            }
 
-        for (token in urlTokens) {
-            val bucket = tokenBucketIndex[token] ?: continue
-            val snapshot = synchronized(bucket) { ArrayList(bucket) }
-            for (rule in snapshot) {
+            val urlTokens = extractUrlTokens(url)
+            val testedRules = HashSet<AdBlockRule.NetworkRule>()
+
+            for (token in urlTokens) {
+                val bucket = tokenBucketIndex[token] ?: continue
+                val snapshot = synchronized(bucket) { ArrayList(bucket) }
+                for (rule in snapshot) {
+                    if (testedRules.add(rule) && !badFilterKeys.contains(rule.raw)) {
+                        if (matchesRule(rule, url, host, effectiveOrigin, resourceType)) {
+                            val category = categorizeBlockedUrl(url, host)
+                            statsRepository.recordBlockedRequest(url, host, resourceType, rule.raw, category)
+                            return@read EvaluationResult.blocked(rule, category, "URL matches filter rule: ${rule.raw}")
+                        }
+                    }
+                }
+            }
+
+            for (rule in universalBlockRules) {
                 if (testedRules.add(rule) && !badFilterKeys.contains(rule.raw)) {
                     if (matchesRule(rule, url, host, effectiveOrigin, resourceType)) {
                         val category = categorizeBlockedUrl(url, host)
                         statsRepository.recordBlockedRequest(url, host, resourceType, rule.raw, category)
-                        return EvaluationResult.blocked(rule, category, "URL matches filter rule: ${rule.raw}")
+                        return@read EvaluationResult.blocked(rule, category, "URL matches generic rule: ${rule.raw}")
                     }
                 }
             }
-        }
 
-        for (rule in universalBlockRules) {
-            if (testedRules.add(rule) && !badFilterKeys.contains(rule.raw)) {
-                if (matchesRule(rule, url, host, effectiveOrigin, resourceType)) {
-                    val category = categorizeBlockedUrl(url, host)
-                    statsRepository.recordBlockedRequest(url, host, resourceType, rule.raw, category)
-                    return EvaluationResult.blocked(rule, category, "URL matches generic rule: ${rule.raw}")
-                }
-            }
+            EvaluationResult.ALLOWED
         }
-
-        return EvaluationResult.ALLOWED
     }
 
     private fun extractRefererHost(headers: Map<String, String>?): String? {

@@ -2,17 +2,24 @@ package com.af.youtube.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
-val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "af_youtube_settings")
+val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "af_youtube_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 enum class AppThemeMode {
     OLED_DARK,
@@ -66,15 +73,21 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_VIDEO_POSITION_MS = longPreferencesKey("last_video_position_ms")
     }
 
-    val adBlockEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[PreferencesKeys.AD_BLOCK_ENABLED] ?: true
-    }
+    val adBlockEnabled: Flow<Boolean> = context.dataStore.data
+        .catch { err -> if (err is IOException) emit(emptyPreferences()) else throw err }
+        .map { preferences ->
+            preferences[PreferencesKeys.AD_BLOCK_ENABLED] ?: true
+        }
 
-    val cosmeticFilterEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[PreferencesKeys.COSMETIC_FILTER_ENABLED] ?: true
-    }
+    val cosmeticFilterEnabled: Flow<Boolean> = context.dataStore.data
+        .catch { err -> if (err is IOException) emit(emptyPreferences()) else throw err }
+        .map { preferences ->
+            preferences[PreferencesKeys.COSMETIC_FILTER_ENABLED] ?: true
+        }
 
-    val appPreferences: Flow<AppPreferences> = context.dataStore.data.map { preferences ->
+    val appPreferences: Flow<AppPreferences> = context.dataStore.data
+        .catch { err -> if (err is IOException) emit(emptyPreferences()) else throw err }
+        .map { preferences ->
         val themeRaw = preferences[PreferencesKeys.THEME_MODE] ?: AppThemeMode.OLED_DARK.name
         val theme = runCatching { AppThemeMode.valueOf(themeRaw) }.getOrDefault(AppThemeMode.OLED_DARK)
         val qualityRaw = preferences[PreferencesKeys.VIDEO_QUALITY] ?: VideoQualityPreference.HIGHRES.name

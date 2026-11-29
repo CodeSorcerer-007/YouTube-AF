@@ -10,9 +10,13 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.af.youtube.data.AppThemeMode
 
 @Immutable
@@ -60,6 +64,11 @@ private val OledDarkColorScheme = darkColorScheme(
     onSurface = TextPrimaryDark,
     surfaceVariant = DarkSurface,
     onSurfaceVariant = TextSecondaryDark,
+    surfaceContainerLowest = OledBlack,
+    surfaceContainerLow = Color(0xFF0A0A0D),
+    surfaceContainer = DarkSurface,
+    surfaceContainerHigh = DarkSurfaceVariant,
+    surfaceContainerHighest = DarkElevatedCard,
     outline = DarkBorder
 )
 
@@ -75,6 +84,11 @@ private val StandardDarkColorScheme = darkColorScheme(
     onSurface = TextPrimaryDark,
     surfaceVariant = DarkSurfaceVariant,
     onSurfaceVariant = TextSecondaryDark,
+    surfaceContainerLowest = DarkBackground,
+    surfaceContainerLow = DarkSurface,
+    surfaceContainer = DarkSurfaceVariant,
+    surfaceContainerHigh = DarkElevatedCard,
+    surfaceContainerHighest = Color(0xFF2B2B32),
     outline = DarkBorder
 )
 
@@ -90,13 +104,23 @@ private val LightColorScheme = lightColorScheme(
     onSurface = TextPrimaryLight,
     surfaceVariant = LightSurfaceVariant,
     onSurfaceVariant = TextSecondaryLight,
+    surfaceContainerLowest = LightSurface,
+    surfaceContainerLow = LightBackground,
+    surfaceContainer = LightSurfaceVariant,
+    surfaceContainerHigh = Color(0xFFE5E5EA),
+    surfaceContainerHighest = Color(0xFFDCDCE2),
     outline = LightBorder
 )
+
+private val NoOpHapticFeedback = object : HapticFeedback {
+    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+}
 
 @Composable
 fun AFYouTubeTheme(
     themeMode: AppThemeMode = AppThemeMode.OLED_DARK,
     dynamicColorEnabled: Boolean = false,
+    hapticFeedbackEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -107,11 +131,16 @@ fun AFYouTubeTheme(
         AppThemeMode.SYSTEM -> systemInDark
     }
 
-    val colorScheme = if (dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val useDynamic = dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val colorScheme = if (useDynamic) {
         if (isDark) {
             val dynamic = dynamicDarkColorScheme(context)
             if (themeMode == AppThemeMode.OLED_DARK) {
-                dynamic.copy(background = OledBlack, surface = OledBlack)
+                dynamic.copy(
+                    background = OledBlack,
+                    surface = OledBlack,
+                    surfaceContainerLowest = OledBlack
+                )
             } else {
                 dynamic
             }
@@ -127,9 +156,21 @@ fun AFYouTubeTheme(
         }
     }
 
-    val semanticColors = if (isDark) DarkSemanticColors else LightSemanticColors
+    val baseSemanticColors = if (isDark) DarkSemanticColors else LightSemanticColors
+    val semanticColors = if (useDynamic) {
+        baseSemanticColors.copy(crimson = colorScheme.primary)
+    } else {
+        baseSemanticColors
+    }
+    val baseHaptic = LocalHapticFeedback.current
+    val effectiveHaptic = remember(hapticFeedbackEnabled, baseHaptic) {
+        if (hapticFeedbackEnabled) baseHaptic else NoOpHapticFeedback
+    }
 
-    CompositionLocalProvider(LocalAFSemanticColors provides semanticColors) {
+    CompositionLocalProvider(
+        LocalAFSemanticColors provides semanticColors,
+        LocalHapticFeedback provides effectiveHaptic
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,

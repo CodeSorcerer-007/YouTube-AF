@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.af.youtube.R
 import com.af.youtube.ui.theme.LocalAFSemanticColors
+import com.af.youtube.ui.theme.TabularNumericStyle
 
 /**
  * Clean native header bar anchored above the WebView so navigation, shield telemetry,
@@ -174,78 +175,78 @@ fun LuxuryTopBar(
                                 },
                                 modifier = Modifier.size(15.dp)
                             )
-                            if (playbackSpeed != 1.0f) {
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "${playbackSpeed}x",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = semanticColors.crimson
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onPipClick()
-                        },
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PictureInPictureAlt,
-                            contentDescription = stringResource(R.string.cd_enter_pip),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                } else {
-                    if (canGoBack) {
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onHomeClick()
-                            },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Home,
-                                contentDescription = stringResource(R.string.cd_home),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSearchClick()
-                        },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = stringResource(R.string.shortcut_search_short),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                    if (playbackSpeed != 1.0f) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "${playbackSpeed}x",
+                            style = MaterialTheme.typography.labelMedium.merge(TabularNumericStyle),
+                            color = semanticColors.crimson
                         )
                     }
                 }
+            }
 
-                SubtleShieldPill(
-                    blockedCount = blockedCount,
-                    isShieldEnabled = isShieldEnabled,
-                    compact = showWatchTools,
-                    onClick = onShieldPillClick
+            IconButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPipClick()
+                },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PictureInPictureAlt,
+                    contentDescription = stringResource(R.string.cd_enter_pip),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
                 )
-
+            }
+        } else {
+            if (canGoBack) {
                 IconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSettingsClick()
+                        onHomeClick()
                     },
-                    modifier = Modifier.size(42.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.Home,
+                        contentDescription = stringResource(R.string.cd_home),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            IconButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSearchClick()
+                },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = stringResource(R.string.shortcut_search_short),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        SubtleShieldPill(
+            blockedCount = blockedCount,
+            isShieldEnabled = isShieldEnabled,
+            compact = showWatchTools,
+            onClick = onShieldPillClick
+        )
+
+        IconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSettingsClick()
+            },
+            modifier = Modifier.size(48.dp)
+        ) {
                     Icon(
                         imageVector = Icons.Default.Settings,
                         contentDescription = stringResource(R.string.cd_open_settings),

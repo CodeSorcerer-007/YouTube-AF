@@ -53,6 +53,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -105,6 +106,7 @@ import com.af.youtube.webview.LayoutStateListener
 import com.af.youtube.webview.MediaSessionListener
 import com.af.youtube.webview.PageLoadListener
 import com.af.youtube.webview.YouTubeWebView
+import com.af.youtube.webview.findActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -122,6 +124,7 @@ fun MainScreen(
     autoFullscreenLandscape: Boolean,
     desktopMode: Boolean,
     incomingActionEvent: IncomingActionEvent?,
+    onConsumeIncomingAction: (Long) -> Unit = {},
     isInPipMode: Boolean,
     fullscreenExtendedMode: Boolean,
     gestureControlsEnabled: Boolean,
@@ -159,6 +162,8 @@ fun MainScreen(
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
     val webViewSlots = remember { arrayOfNulls<YouTubeWebView>(2) }
+    val slotGenerations = remember { mutableStateMapOf<Int, Int>() }
+    val pendingRecoveryUrlBySlot = remember { mutableStateMapOf<Int, String>() }
     val lastBrowseUrlBySlot = remember { mutableStateMapOf<Int, String>() }
     val minimizeDragAnim = remember { Animatable(0f) }
     val miniOffsetX = remember { Animatable(0f) }
@@ -167,7 +172,15 @@ fun MainScreen(
     val isAnyFullscreen = fullscreenCustomView != null || uiState.isHtml5Fullscreen
     var enteredFullscreenFromPortrait by remember { mutableStateOf(false) }
     var autoEnteredViaLandscape by remember { mutableStateOf(false) }
+    var restoringPortraitAfterFsExit by remember { mutableStateOf(false) }
+    var lastForcedFsExitMs by remember { mutableLongStateOf(0L) }
+    var lastTrackedMediaKey by remember { mutableStateOf("") }
     var lastFullscreenPillInteraction by remember { mutableLongStateOf(0L) }
+    var lastHandledActionNonce by remember { mutableLongStateOf(-1L) }
+
+    var gestureHudIsBrightness by remember { mutableStateOf(true) }
+    var gestureHudPercent by remember { mutableIntStateOf(0) }
+    var gestureHudNonce by remember { mutableIntStateOf(0) }
 
     val activeSlotLatest = rememberUpdatedState(uiState.activeSlot)
     val minimizedSlotLatest = rememberUpdatedState(uiState.minimizedSlot)
@@ -176,21 +189,48 @@ fun MainScreen(
     val autoLandscapeLatest = rememberUpdatedState(autoEnteredViaLandscape)
     val isAnyFullscreenLatest = rememberUpdatedState(isAnyFullscreen)
     val isInPipModeLatest = rememberUpdatedState(isInPipMode)
+    val gestureControlsLatest = rememberUpdatedState(gestureControlsEnabled)
+    val hasOpenOverlayLatest = rememberUpdatedState(uiState.hasOpenOverlay)
     val desktopModeLatest = rememberUpdatedState(desktopMode)
     val isWatchPageLatest = rememberUpdatedState(uiState.isWatchPage)
     val isShortsPageLatest = rememberUpdatedState(uiState.isShortsPage)
+    val fullscreenExtendedLatest = rememberUpdatedState(fullscreenExtendedMode)
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun defaultHomeUrl(): String =
         if (desktopModeLatest.value) YouTubeWebView.YOUTUBE_DESKTOP_URL else YouTubeWebView.YOUTUBE_MOBILE_URL
 
-    fun audioOwnerSlot(): Int = minimizedSlotLatest.value ?: activeSlotLatest.value
+    fun audioOwnerSlot(): Int {
+        val state = viewModel.uiState.value
+        return state.minimizedSlot ?: state.activeSlot
+    }
+
+    fun restoreWindowBrightness() {
+        context.findActivity()?.window?.let { win ->
+            val lp = win.attributes
+            if (lp.screenBrightness >= 0f) {
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                win.attributes = lp
+            }
+        }
+    }
+
+    fun pulseResumePlayback() {
+        val state = viewModel.uiState.value
+        val snap = viewModel.playbackSnapshot.value
+        val audioView = webViewSlots[audioOwnerSlot()]
+        if (state.isVideoPlaying || snap.isPlaying) {
+            audioView?.resumePlayback()
+        }
+    }
 
     fun dismissMinimizedPlayer() {
-        val mSlot = minimizedSlotLatest.value ?: return
+        val state = viewModel.uiState.value
+        val mSlot = state.minimizedSlot ?: return
         webViewSlots[mSlot]?.parkAndSilence()
         viewModel.dismissMinimizedPlayer()
+        webViewSlots[state.activeSlot]?.let(onWebViewAttached)
         coroutineScope.launch {
             miniOffsetX.snapTo(0f)
             miniOffsetY.snapTo(0f)
@@ -199,11 +239,24 @@ fun MainScreen(
         onMediaInactive()
     }
 
-    val pulseResumePlayback: () -> Unit = {
-        val audioView = webViewSlots[audioOwnerSlot()]
-        if (uiState.isVideoPlaying || uiState.miniplayerState.isPlaying) {
-            audioView?.resumePlayback()
+    fun exitAllFullscreen(targetWv: YouTubeWebView? = webViewSlots[viewModel.uiState.value.activeSlot]) {
+        val wasPortraitInitiated = enteredFullscreenFromPortrait && !autoEnteredViaLandscape
+        lastForcedFsExitMs = android.os.SystemClock.uptimeMillis()
+        viewModel.forceExitHtml5Fullscreen()
+        enteredFullscreenFromPortrait = false
+        autoEnteredViaLandscape = false
+        if (wasPortraitInitiated && context.resources.configuration.orientation != Configuration.ORIENTATION_PORTRAIT) {
+            restoringPortraitAfterFsExit = true
         }
+        restoreWindowBrightness()
+        targetWv?.forceHideCustomView()
+        customViewCallback?.onCustomViewHidden()
+        fullscreenCustomView?.let { v -> (v.parent as? ViewGroup)?.removeView(v) }
+        fullscreenCustomView = null
+        customViewCallback = null
+        targetWv?.exitPlayerFullscreen()
+        targetWv?.setFullscreenExtendedMode(false)
+        targetWv?.forceVideoRepaint()
     }
 
     val fullscreenListener = remember {
@@ -215,7 +268,8 @@ fun MainScreen(
                     (currentOrient == Configuration.ORIENTATION_PORTRAIT) && !autoLandscapeLatest.value
                 fullscreenCustomView = view
                 customViewCallback = callback
-                webViewSlots[activeSlotLatest.value]?.setFullscreenExtendedMode(fullscreenExtendedMode)
+                restoringPortraitAfterFsExit = false
+                webViewSlots[activeSlotLatest.value]?.setFullscreenExtendedMode(fullscreenExtendedLatest.value)
                 pulseResumePlayback()
             }
 
@@ -226,6 +280,7 @@ fun MainScreen(
                 if (!isHtml5FsLatest.value) {
                     enteredFullscreenFromPortrait = false
                     autoEnteredViaLandscape = false
+                    restoreWindowBrightness()
                 }
                 pulseResumePlayback()
             }
@@ -260,14 +315,17 @@ fun MainScreen(
                     val isMinimizedAudio = (slotIndex == minimizedSlotLatest.value)
 
                     if (isForeground) {
+                        val recentlyForcedExit = (android.os.SystemClock.uptimeMillis() - lastForcedFsExitMs) < 350L
+                        val effectiveFullscreen = isFullscreen && !recentlyForcedExit
                         if ((isWatchPage || isShortsPage) && minimizedSlotLatest.value != null) {
                             dismissMinimizedPlayer()
                         }
-                        if (isFullscreen && !isHtml5FsLatest.value && customViewLatest.value == null && !autoLandscapeLatest.value) {
+                        if (effectiveFullscreen && !isHtml5FsLatest.value && customViewLatest.value == null && !autoLandscapeLatest.value) {
                             val currentOrient = context.resources.configuration.orientation
                             enteredFullscreenFromPortrait = (currentOrient == Configuration.ORIENTATION_PORTRAIT)
+                            restoringPortraitAfterFsExit = false
                         }
-                        if (!isFullscreen) {
+                        if (!effectiveFullscreen) {
                             autoEnteredViaLandscape = false
                             if (customViewLatest.value == null) {
                                 enteredFullscreenFromPortrait = false
@@ -275,21 +333,17 @@ fun MainScreen(
                         }
                         viewModel.onLayoutStateChanged(
                             isMiniPlayer = isMiniPlayer,
-                            isFullscreen = isFullscreen,
+                            isFullscreen = effectiveFullscreen,
                             isPlaying = isPlaying,
                             isWatchPage = isWatchPage,
                             isVertical = isVerticalVideo,
                             isShortsPage = isShortsPage,
-                            controlsVisible = controlsVisible,
                             hasOpenOverlay = hasOpenOverlay
                         )
                     }
 
-                    if (isMinimizedAudio) {
-                        viewModel.onMinimizedPlayingUpdated(isPlaying)
-                    }
-
                     if (slotIndex == audioOwnerSlot()) {
+                        webViewSlots[slotIndex]?.keepBackgroundAudioAlive = isPlaying
                         onPlaybackStateChanged(isPlaying, isVerticalVideo)
                     }
                 }
@@ -310,10 +364,7 @@ fun MainScreen(
                     durationMs: Long,
                     playbackSpeed: Float
                 ) {
-                    if (slotIndex == minimizedSlotLatest.value ||
-                        (minimizedSlotLatest.value == null && slotIndex == activeSlotLatest.value)
-                    ) {
-                        viewModel.onMiniplayerStateUpdated(title, author, isPlaying, positionMs, durationMs)
+                    if (slotIndex == audioOwnerSlot()) {
                         onMediaStateChanged(videoId, title, author, videoUrl, isPlaying, positionMs, durationMs, playbackSpeed)
                     }
                 }
@@ -392,7 +443,6 @@ fun MainScreen(
             },
             onPlayerRectChangedListener = { rect ->
                 if (slotIndex == audioOwnerSlot()) {
-                    viewModel.onPlayerRectChanged(rect)
                     onPlayerRectChanged(rect)
                 }
             },
@@ -407,17 +457,67 @@ fun MainScreen(
                     lastBrowseUrlBySlot[slotIndex] = updatedUrl
                 }
                 if (slotIndex == activeSlotLatest.value) {
-                    viewModel.setCanGoBack(webViewSlots[slotIndex]?.canGoBackSkippingBlank() == true)
+                    val mediaKey = if (isMediaUrl) {
+                        val parsed = runCatching { android.net.Uri.parse(updatedUrl) }.getOrNull()
+                        parsed?.getQueryParameter("v")?.takeIf { it.isNotBlank() } ?: parsed?.path.orEmpty()
+                    } else ""
+                    if (mediaKey != lastTrackedMediaKey) {
+                        lastTrackedMediaKey = mediaKey
+                        viewModel.setUserManuallyExitedFullscreen(false)
+                    }
+                    val wv = webViewSlots[slotIndex]
+                    viewModel.setUrlNavigationState(
+                        canGoBack = wv?.canGoBackSkippingBlank() == true,
+                        isAtRootHome = wv?.isAtRootHome() == true
+                    )
                 }
             },
             onMainFrameErrorListener = { errorCode, description, failingUrl ->
                 if (slotIndex == activeSlotLatest.value) {
+                    if (isAnyFullscreenLatest.value) {
+                        exitAllFullscreen(webViewSlots[slotIndex])
+                    }
                     viewModel.onMainFrameError(errorCode, description, failingUrl)
                 }
             },
             onMainFrameRecoveredListener = {
                 if (slotIndex == activeSlotLatest.value) {
                     viewModel.onMainFrameRecovered()
+                }
+            },
+            onFullscreenGestureUpdateListener = { isBrightness, percent ->
+                if (slotIndex == activeSlotLatest.value) {
+                    gestureHudIsBrightness = isBrightness
+                    gestureHudPercent = percent
+                    gestureHudNonce++
+                }
+            },
+            onRenderProcessGoneListener = { crashedWv ->
+                val idx = webViewSlots.indexOf(crashedWv)
+                if (idx in 0..1) {
+                    val recoverUrl = crashedWv.url?.takeIf { it.startsWith("http") }
+                        ?: lastBrowseUrlBySlot[idx]
+                    if (!recoverUrl.isNullOrBlank()) {
+                        pendingRecoveryUrlBySlot[idx] = recoverUrl
+                    }
+                    crashedWv.layoutStateListener = null
+                    crashedWv.mediaSessionListener = null
+                    crashedWv.onRenderProcessGoneListener = null
+                    (crashedWv.parent as? ViewGroup)?.removeView(crashedWv)
+                    crashedWv.destroy()
+                    webViewSlots[idx] = null
+                    if (viewModel.uiState.value.minimizedSlot == idx) {
+                        viewModel.dismissMinimizedPlayer()
+                        onPlaybackStateChanged(false, false)
+                        onMediaInactive()
+                    }
+                    if (viewModel.uiState.value.activeSlot == idx) {
+                        fullscreenCustomView?.let { v -> (v.parent as? ViewGroup)?.removeView(v) }
+                        fullscreenCustomView = null
+                        customViewCallback = null
+                        viewModel.forceExitHtml5Fullscreen()
+                    }
+                    slotGenerations[idx] = (slotGenerations[idx] ?: 0) + 1
                 }
             }
         ).apply {
@@ -431,30 +531,40 @@ fun MainScreen(
     }
 
     fun minimizeCurrentVideo() {
-        if (isAnyFullscreenLatest.value || isInPipModeLatest.value || isShortsPageLatest.value || !isWatchPageLatest.value) return
-        if (minimizedSlotLatest.value != null) return
+        val state = viewModel.uiState.value
+        if (isAnyFullscreenLatest.value || isInPipModeLatest.value || state.isShortsPage || !state.isWatchPage || state.hasOpenOverlay) return
+        if (state.minimizedSlot != null) return
 
-        val currentSlot = uiState.activeSlot
+        val currentSlot = state.activeSlot
         val miniWv = webViewSlots[currentSlot] ?: return
         val nextBrowseSlot = if (currentSlot == 0) 1 else 0
         val browseUrl = lastBrowseUrlBySlot[currentSlot]?.takeIf { it.isNotBlank() } ?: defaultHomeUrl()
 
         val browseWv = obtainOrCreateWebView(context, nextBrowseSlot).apply {
             isSwipeMinimizeEligible = false
+            isFullscreenEdgeGestureEligible = false
             isMiniPlayerTouchLocked = false
             setInAppMiniPlayer(false)
+            setDesktopMode(desktopModeLatest.value)
         }
         val currentBrowseUrl = browseWv.url.orEmpty()
-        if (currentBrowseUrl.isEmpty() || currentBrowseUrl == "about:blank" || currentBrowseUrl.contains("/watch")) {
+        if (currentBrowseUrl.isEmpty() ||
+            currentBrowseUrl == "about:blank" ||
+            currentBrowseUrl.contains("/watch") ||
+            currentBrowseUrl.contains("/shorts")
+        ) {
             browseWv.loadUrl(browseUrl)
         }
 
         miniWv.isSwipeMinimizeEligible = false
+        miniWv.isFullscreenEdgeGestureEligible = false
+        miniWv.keepBackgroundAudioAlive = state.isVideoPlaying || viewModel.playbackSnapshot.value.isPlaying
         miniWv.setInAppMiniPlayer(true)
         miniWv.isMiniPlayerTouchLocked = true
         miniWv.performHaptic()
 
         viewModel.minimizeVideo(currentSlot, nextBrowseSlot)
+        onWebViewAttached(miniWv)
         coroutineScope.launch {
             miniOffsetX.snapTo(0f)
             miniOffsetY.snapTo(with(density) { 28.dp.toPx() })
@@ -463,16 +573,22 @@ fun MainScreen(
     }
 
     fun expandMinimizedVideo() {
-        val mSlot = uiState.minimizedSlot ?: return
+        val state = viewModel.uiState.value
+        val mSlot = state.minimizedSlot ?: return
         val miniWv = webViewSlots[mSlot] ?: return
-        val prevBrowseSlot = uiState.activeSlot
+        val prevBrowseSlot = state.activeSlot
 
-        webViewSlots[prevBrowseSlot]?.isSwipeMinimizeEligible = false
+        webViewSlots[prevBrowseSlot]?.let { parked ->
+            parked.isSwipeMinimizeEligible = false
+            parked.isFullscreenEdgeGestureEligible = false
+            parked.parkAndSilence()
+        }
         miniWv.isMiniPlayerTouchLocked = false
         miniWv.setInAppMiniPlayer(false)
         miniWv.performHaptic()
 
         viewModel.expandVideo()
+        onWebViewAttached(miniWv)
         coroutineScope.launch {
             miniOffsetX.snapTo(0f)
             miniOffsetY.snapTo(0f)
@@ -487,7 +603,10 @@ fun MainScreen(
 
     LaunchedEffect(uiState.activeSlot, uiState.minimizedSlot, foregroundWebView, audioWebView) {
         audioWebView?.let(onWebViewAttached)
-        viewModel.setCanGoBack(foregroundWebView?.canGoBackSkippingBlank() == true)
+        viewModel.setUrlNavigationState(
+            canGoBack = foregroundWebView?.canGoBackSkippingBlank() == true,
+            isAtRootHome = foregroundWebView?.isAtRootHome() == true
+        )
     }
 
     LaunchedEffect(
@@ -495,8 +614,10 @@ fun MainScreen(
         uiState.minimizedSlot,
         uiState.isWatchPage,
         uiState.isShortsPage,
+        uiState.hasOpenOverlay,
         isAnyFullscreen,
         isInPipMode,
+        gestureControlsEnabled,
         uiState.webErrorDescription
     ) {
         val eligible = (uiState.minimizedSlot == null) &&
@@ -504,14 +625,23 @@ fun MainScreen(
             !uiState.isShortsPage &&
             !isAnyFullscreen &&
             !isInPipMode &&
+            !uiState.hasOpenOverlay &&
             (uiState.webErrorDescription == null)
-        webViewSlots[uiState.activeSlot]?.isSwipeMinimizeEligible = eligible
+        val edgeEligible = isAnyFullscreen && !isInPipMode && gestureControlsEnabled && !uiState.hasOpenOverlay
+        webViewSlots[uiState.activeSlot]?.let { activeWv ->
+            activeWv.isSwipeMinimizeEligible = eligible
+            activeWv.isFullscreenEdgeGestureEligible = edgeEligible
+        }
         val otherSlot = if (uiState.activeSlot == 0) 1 else 0
-        webViewSlots[otherSlot]?.isSwipeMinimizeEligible = false
+        webViewSlots[otherSlot]?.let { otherWv ->
+            otherWv.isSwipeMinimizeEligible = false
+            otherWv.isFullscreenEdgeGestureEligible = false
+        }
     }
 
     LaunchedEffect(isInPipMode, audioWebView) {
         if (isInPipMode) {
+            restoreWindowBrightness()
             audioWebView?.isMiniPlayerTouchLocked = false
             audioWebView?.setInAppMiniPlayer(false)
             audioWebView?.setPipMode(true)
@@ -524,12 +654,11 @@ fun MainScreen(
                 }
             }
             if (configuration.orientation == Configuration.ORIENTATION_PORTRAIT &&
-                isAnyFullscreenLatest.value && !uiState.isVerticalVideo
+                isAnyFullscreenLatest.value &&
+                !uiState.isVerticalVideo &&
+                !enteredFullscreenFromPortrait
             ) {
-                customViewCallback?.onCustomViewHidden()
-                fullscreenListener.onExitFullscreen()
-                viewModel.forceExitHtml5Fullscreen()
-                webViewSlots[uiState.activeSlot]?.exitPlayerFullscreen()
+                exitAllFullscreen(webViewSlots[uiState.activeSlot])
             }
             val minimized = uiState.minimizedSlot
             if (minimized != null) {
@@ -546,6 +675,8 @@ fun MainScreen(
         val effectiveExtended = isAnyFullscreen && !isInPipMode && fullscreenExtendedMode
         webViewSlots[uiState.activeSlot]?.setFullscreenExtendedMode(effectiveExtended)
         if (!isAnyFullscreen && !isInPipMode) {
+            restoreWindowBrightness()
+            gestureHudNonce = 0
             webViewSlots[uiState.activeSlot]?.forceVideoRepaint()
         }
     }
@@ -554,10 +685,26 @@ fun MainScreen(
     LaunchedEffect(isCosmeticEnabled) { webViewSlots.forEach { it?.setCosmeticFilterEnabled(isCosmeticEnabled) } }
     LaunchedEffect(sponsorBlockEnabled) { webViewSlots.forEach { it?.updateSponsorBlockEnabled(sponsorBlockEnabled) } }
     LaunchedEffect(hapticFeedbackEnabled) { webViewSlots.forEach { it?.isCustomHapticFeedbackEnabled = hapticFeedbackEnabled } }
-    LaunchedEffect(desktopMode) { webViewSlots[uiState.activeSlot]?.setDesktopMode(desktopMode) }
+    LaunchedEffect(desktopMode) { webViewSlots.forEach { it?.setDesktopMode(desktopMode) } }
     LaunchedEffect(themeMode, isDarkAppearance) { webViewSlots.forEach { it?.setThemeMode(themeMode, isDarkAppearance) } }
     LaunchedEffect(videoQuality) { webViewSlots.forEach { it?.setVideoQuality(videoQuality.qualityCode) } }
     LaunchedEffect(playbackSpeed) { webViewSlots.forEach { it?.setPlaybackSpeed(playbackSpeed) } }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            restoreWindowBrightness()
+            for (i in 0..1) {
+                webViewSlots[i]?.let { wv ->
+                    wv.layoutStateListener = null
+                    wv.mediaSessionListener = null
+                    wv.onRenderProcessGoneListener = null
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.destroy()
+                }
+                webViewSlots[i] = null
+            }
+        }
+    }
 
     // Monitor End-of-Video sleep timer completion
     LaunchedEffect(playbackSnapshot.sleepTimerOption, playbackSnapshot.isPlaying, playbackSnapshot.positionMs, playbackSnapshot.durationMs) {
@@ -570,12 +717,12 @@ fun MainScreen(
         }
     }
 
-    DisposableEffect(isAnyFullscreen, uiState.isVerticalVideo, isDarkAppearance, enteredFullscreenFromPortrait, autoEnteredViaLandscape) {
-        val activity = context as? Activity
+    DisposableEffect(isAnyFullscreen, uiState.isVerticalVideo, isDarkAppearance, enteredFullscreenFromPortrait, autoEnteredViaLandscape, isInPipMode, restoringPortraitAfterFsExit) {
+        val activity = context.findActivity()
         val window = activity?.window
         val insetsController = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
 
-        if (isAnyFullscreen) {
+        if (isAnyFullscreen && !isInPipMode) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (!uiState.isVerticalVideo && enteredFullscreenFromPortrait && !autoEnteredViaLandscape) {
                 activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -585,7 +732,12 @@ fun MainScreen(
             insetsController?.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            restoreWindowBrightness()
+            activity?.requestedOrientation = if (restoringPortraitAfterFsExit) {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
             insetsController?.isAppearanceLightStatusBars = !isDarkAppearance
             insetsController?.isAppearanceLightNavigationBars = !isDarkAppearance
             insetsController?.show(WindowInsetsCompat.Type.systemBars())
@@ -593,10 +745,23 @@ fun MainScreen(
 
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            restoreWindowBrightness()
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             insetsController?.isAppearanceLightStatusBars = !isDarkAppearance
             insetsController?.isAppearanceLightNavigationBars = !isDarkAppearance
             insetsController?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    LaunchedEffect(restoringPortraitAfterFsExit, configuration.orientation) {
+        if (!restoringPortraitAfterFsExit) return@LaunchedEffect
+        if (configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
+            restoringPortraitAfterFsExit = false
+            viewModel.setUserManuallyExitedFullscreen(false)
+        } else {
+            delay(700)
+            restoringPortraitAfterFsExit = false
+            viewModel.setUserManuallyExitedFullscreen(false)
         }
     }
 
@@ -632,11 +797,8 @@ fun MainScreen(
         } else if (configuration.orientation == Configuration.ORIENTATION_PORTRAIT) {
             viewModel.setUserManuallyExitedFullscreen(false)
             autoEnteredViaLandscape = false
-            enteredFullscreenFromPortrait = false
-            if (isAnyFullscreen) {
-                customViewCallback?.onCustomViewHidden()
-                fullscreenListener.onExitFullscreen()
-                currentWv?.exitPlayerFullscreen()
+            if (isAnyFullscreen && !uiState.isVerticalVideo && !enteredFullscreenFromPortrait) {
+                exitAllFullscreen(currentWv)
             }
         }
     }
@@ -644,67 +806,102 @@ fun MainScreen(
     // Handle deep links, share intents, and launcher app shortcuts
     LaunchedEffect(incomingActionEvent) {
         val ev = incomingActionEvent ?: return@LaunchedEffect
+        if (ev.nonce == lastHandledActionNonce) return@LaunchedEffect
+        lastHandledActionNonce = ev.nonce
         when (ev) {
             is IncomingActionEvent.OpenUrl -> {
-                webViewSlots[uiState.activeSlot]?.let { wv ->
-                    dismissMinimizedPlayer()
-                    viewModel.onMainFrameRecovered()
-                    wv.loadUrl(ev.url)
+                viewModel.setShieldSheetVisible(false)
+                viewModel.setPlaybackOptionsSheetVisible(false)
+                if (isAnyFullscreenLatest.value) {
+                    exitAllFullscreen(webViewSlots[uiState.activeSlot])
                 }
+                dismissMinimizedPlayer()
+                viewModel.onMainFrameRecovered()
+                webViewSlots[viewModel.uiState.value.activeSlot]?.loadUrl(ev.url)
             }
             is IncomingActionEvent.OpenSearch -> {
-                webViewSlots[uiState.activeSlot]?.openYouTubeSearch()
+                viewModel.setShieldSheetVisible(false)
+                viewModel.setPlaybackOptionsSheetVisible(false)
+                if (isAnyFullscreenLatest.value) {
+                    exitAllFullscreen(webViewSlots[uiState.activeSlot])
+                }
+                webViewSlots[viewModel.uiState.value.activeSlot]?.openYouTubeSearch()
             }
             is IncomingActionEvent.OpenShields -> {
+                viewModel.setPlaybackOptionsSheetVisible(false)
+                if (isAnyFullscreenLatest.value) {
+                    exitAllFullscreen(webViewSlots[uiState.activeSlot])
+                }
                 viewModel.setShieldSheetVisible(true)
             }
         }
+        onConsumeIncomingAction(ev.nonce)
     }
 
     fun performSmartBack(targetWv: YouTubeWebView?, exitAppAtRoot: Boolean) {
         if (targetWv == null) {
             if (exitAppAtRoot) {
                 if (uiState.minimizedSlot != null) dismissMinimizedPlayer()
-                else (context as? Activity)?.finish()
+                else context.findActivity()?.finish()
             }
             return
         }
         targetWv.tryDismissInPageOverlay { dismissed ->
             if (dismissed) {
-                viewModel.setCanGoBack(targetWv.canGoBackSkippingBlank())
+                viewModel.setUrlNavigationState(
+                    canGoBack = targetWv.canGoBackSkippingBlank(),
+                    isAtRootHome = targetWv.isAtRootHome()
+                )
                 return@tryDismissInPageOverlay
             }
             viewModel.onMainFrameRecovered()
             when {
                 targetWv.goBackSkippingBlank() -> {
-                    viewModel.setCanGoBack(targetWv.canGoBackSkippingBlank())
+                    viewModel.setUrlNavigationState(
+                        canGoBack = targetWv.canGoBackSkippingBlank(),
+                        isAtRootHome = targetWv.isAtRootHome()
+                    )
                 }
                 !targetWv.isAtRootHome() -> {
-                    targetWv.openYouTubeHome()
+                    targetWv.openYouTubeHome(clearHistoryOnLoad = true)
+                    viewModel.setUrlNavigationState(canGoBack = false, isAtRootHome = true)
                 }
                 uiState.minimizedSlot != null -> {
                     dismissMinimizedPlayer()
                 }
                 exitAppAtRoot -> {
-                    (context as? Activity)?.finish()
+                    context.findActivity()?.finish()
                 }
             }
         }
     }
 
-    BackHandler(enabled = isMainScreenVisible) {
+    val interceptBack = isMainScreenVisible && !isInPipMode && (
+        isAnyFullscreen ||
+            uiState.showPlaybackOptionsSheet ||
+            uiState.showShieldSheet ||
+            uiState.isMiniPlayer ||
+            uiState.hasOpenOverlay ||
+            uiState.canGoBack ||
+            !uiState.isAtRootHome ||
+            uiState.minimizedSlot != null
+        )
+
+    BackHandler(enabled = interceptBack) {
         val currentWv = webViewSlots[uiState.activeSlot]
         when {
             isAnyFullscreen -> {
-                viewModel.setUserManuallyExitedFullscreen(true)
-                viewModel.forceExitHtml5Fullscreen()
-                enteredFullscreenFromPortrait = false
-                autoEnteredViaLandscape = false
-                customViewCallback?.onCustomViewHidden()
-                fullscreenListener.onExitFullscreen()
-                currentWv?.exitPlayerFullscreen()
-                currentWv?.setFullscreenExtendedMode(false)
-                currentWv?.forceVideoRepaint()
+                if (currentWv != null && uiState.hasOpenOverlay) {
+                    currentWv.tryDismissInPageOverlay { dismissed ->
+                        if (!dismissed) {
+                            viewModel.setUserManuallyExitedFullscreen(true)
+                            exitAllFullscreen(currentWv)
+                        }
+                    }
+                } else {
+                    viewModel.setUserManuallyExitedFullscreen(true)
+                    exitAllFullscreen(currentWv)
+                }
             }
             uiState.showPlaybackOptionsSheet -> viewModel.setPlaybackOptionsSheetVisible(false)
             uiState.showShieldSheet -> viewModel.setShieldSheetVisible(false)
@@ -723,7 +920,7 @@ fun MainScreen(
     ) {
         if (showTopChrome) {
             LuxuryTopBar(
-                canGoBack = uiState.canGoBack || uiState.hasOpenOverlay,
+                canGoBack = uiState.canGoBack || uiState.hasOpenOverlay || !uiState.isAtRootHome,
                 isWatchPage = uiState.isWatchPage,
                 isShortsPage = uiState.isShortsPage,
                 isMinimized = uiState.minimizedSlot != null,
@@ -736,7 +933,8 @@ fun MainScreen(
                 },
                 onHomeClick = {
                     viewModel.onMainFrameRecovered()
-                    webViewSlots[uiState.activeSlot]?.openYouTubeHome()
+                    webViewSlots[uiState.activeSlot]?.openYouTubeHome(clearHistoryOnLoad = true)
+                    viewModel.setUrlNavigationState(canGoBack = false, isAtRootHome = true)
                 },
                 onSearchClick = {
                     viewModel.onMainFrameRecovered()
@@ -783,7 +981,8 @@ fun MainScreen(
             for (slotIdx in 0..1) {
                 val isAllocated = if (slotIdx == 0) uiState.slot0Allocated else uiState.slot1Allocated
                 if (isAllocated) {
-                    key(slotIdx) {
+                    val slotGen = slotGenerations[slotIdx] ?: 0
+                    key(slotIdx, slotGen) {
                         val isForeground = (slotIdx == displayedForegroundSlot)
                         val isInAppMini = (!isForeground && slotIdx == uiState.minimizedSlot && !isInPipMode && !isAnyFullscreen)
                         val slotRole = when {
@@ -852,12 +1051,22 @@ fun MainScreen(
                                     wv.isMiniPlayerTouchLocked = false
                                     wv.setInAppMiniPlayer(false)
                                 }
-                                if (wv.url.isNullOrEmpty() && slotIdx == 0 && uiState.minimizedSlot == null) {
-                                    val initialOpen = incomingActionEvent as? IncomingActionEvent.OpenUrl
-                                    if (initialOpen != null) {
-                                        wv.loadUrl(initialOpen.url)
-                                    } else if (incomingActionEvent is IncomingActionEvent.OpenSearch) {
-                                        wv.openYouTubeSearch()
+                                val recoverUrl = pendingRecoveryUrlBySlot.remove(slotIdx)
+                                if (!recoverUrl.isNullOrBlank()) {
+                                    wv.loadUrl(recoverUrl)
+                                } else if (wv.url.isNullOrEmpty() && slotIdx == 0 && uiState.minimizedSlot == null) {
+                                    val ev = incomingActionEvent
+                                    if (ev != null) {
+                                        lastHandledActionNonce = ev.nonce
+                                        when (ev) {
+                                            is IncomingActionEvent.OpenUrl -> wv.loadUrl(ev.url)
+                                            is IncomingActionEvent.OpenSearch -> wv.openYouTubeSearch()
+                                            is IncomingActionEvent.OpenShields -> {
+                                                wv.openYouTubeHome()
+                                                viewModel.setShieldSheetVisible(true)
+                                            }
+                                        }
+                                        onConsumeIncomingAction(ev.nonce)
                                     } else {
                                         wv.openYouTubeHome()
                                     }
@@ -881,12 +1090,12 @@ fun MainScreen(
             }
 
             uiState.webErrorDescription?.let { errDesc ->
-                if (!isInPipMode && !isAnyFullscreen) {
+                if (!isInPipMode) {
                     ConnectionErrorOverlay(
                         errorDescription = errDesc,
                         onRetryClick = {
-                            viewModel.onMainFrameRecovered()
                             val retryUrl = uiState.failingErrorUrl
+                            viewModel.onMainFrameRecovered()
                             val wv = webViewSlots[uiState.activeSlot]
                             if (!retryUrl.isNullOrBlank() && retryUrl != "about:blank") {
                                 wv?.loadUrl(retryUrl)
@@ -896,7 +1105,7 @@ fun MainScreen(
                         },
                         onOpenSettingsClick = onNavigateToSettings,
                         modifier = Modifier
-                            .zIndex(7f)
+                            .zIndex(9.5f)
                             .navigationBarsPadding()
                     )
                 }
@@ -919,8 +1128,8 @@ fun MainScreen(
             val miniWebView = if (mSlot != null) webViewSlots[mSlot] else null
             if (mSlot != null && miniWebView != null && !isInPipMode && !isAnyFullscreen) {
                 val handleToggleMiniPlayPause: () -> Unit = {
-                    val playingNow = uiState.miniplayerState.isPlaying
-                    viewModel.onMinimizedPlayingUpdated(!playingNow)
+                    val playingNow = playbackSnapshot.isPlaying
+                    viewModel.setMinimizedPlayingOptimistic(!playingNow)
                     if (playingNow) miniWebView.pausePlaybackExplicitly() else miniWebView.playPlaybackExplicitly()
                     miniWebView.performHaptic()
                 }
@@ -934,11 +1143,11 @@ fun MainScreen(
                     offsetX = miniOffsetX,
                     offsetY = miniOffsetY,
                     scope = coroutineScope,
-                    title = uiState.miniplayerState.title,
-                    author = uiState.miniplayerState.author,
-                    isPlaying = uiState.miniplayerState.isPlaying,
-                    positionMs = uiState.miniplayerState.positionMs,
-                    durationMs = uiState.miniplayerState.durationMs,
+                    title = playbackSnapshot.title,
+                    author = playbackSnapshot.author,
+                    isPlaying = playbackSnapshot.isPlaying,
+                    positionMs = playbackSnapshot.positionMs,
+                    durationMs = playbackSnapshot.durationMs,
                     bottomDockPadding = dynamicDockBottomDp,
                     onCutoutPositioned = { rootBase ->
                         val localBase = IntOffset(
@@ -962,7 +1171,7 @@ fun MainScreen(
                     offsetX = miniOffsetX,
                     offsetY = miniOffsetY,
                     scope = coroutineScope,
-                    title = uiState.miniplayerState.title,
+                    title = playbackSnapshot.title,
                     bottomCutoutPadding = dynamicDockBottomDp + 2.5.dp,
                     onExpand = { expandMinimizedVideo() },
                     onDismiss = handleDismissMini,
@@ -979,7 +1188,28 @@ fun MainScreen(
                         .fillMaxSize()
                         .background(Color.Black),
                     factory = { ctx ->
-                        FrameLayout(ctx).apply {
+                        object : FrameLayout(ctx) {
+                            private val edgeHelper = com.af.youtube.webview.FullscreenEdgeGestureHelper(
+                                hostView = this,
+                                isEnabled = {
+                                    gestureControlsLatest.value && !isInPipModeLatest.value && !hasOpenOverlayLatest.value
+                                },
+                                onHapticTick = {
+                                    webViewSlots[activeSlotLatest.value]?.performHaptic()
+                                },
+                                onGestureUpdate = { isBrightness, percent ->
+                                    gestureHudIsBrightness = isBrightness
+                                    gestureHudPercent = percent
+                                    gestureHudNonce++
+                                }
+                            )
+
+                            override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+                                return edgeHelper.dispatchTouchEvent(ev) { forwarded ->
+                                    super.dispatchTouchEvent(forwarded)
+                                }
+                            }
+                        }.apply {
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -1000,8 +1230,11 @@ fun MainScreen(
 
             if (isAnyFullscreen && !isInPipMode) {
                 NativePlayerGestureOverlay(
-                    enabled = gestureControlsEnabled,
-                    modifier = Modifier.zIndex(8f)
+                    visible = gestureControlsEnabled && gestureHudNonce > 0,
+                    isBrightness = gestureHudIsBrightness,
+                    percent = gestureHudPercent,
+                    triggerNonce = gestureHudNonce,
+                    modifier = Modifier.zIndex(8.5f)
                 )
             }
 
@@ -1100,6 +1333,7 @@ fun MainScreen(
                     recentBlockedRequests = recentBlockedRequests,
                     filterLists = filterListStatuses,
                     isUpdatingFilters = uiState.isUpdatingFilters,
+                    filterUpdateMessage = uiState.filterUpdateMessage,
                     onUpdateFiltersClick = viewModel::updateFiltersOnline,
                     onRefreshPageClick = {
                         viewModel.setShieldSheetVisible(false)

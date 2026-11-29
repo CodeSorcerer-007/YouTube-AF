@@ -1,7 +1,6 @@
 package com.af.youtube.ui.screens
 
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,11 +73,10 @@ import com.af.youtube.R
 import com.af.youtube.adblock.filter.FilterListStatus
 import com.af.youtube.data.AppThemeMode
 import com.af.youtube.data.VideoQualityPreference
+import com.af.youtube.ui.components.PLAYBACK_SPEED_OPTIONS
 import com.af.youtube.ui.components.PrivacyClearDialog
 import com.af.youtube.ui.theme.LocalAFSemanticColors
 import com.af.youtube.ui.theme.TabularNumericStyle
-
-private val DEFAULT_SPEEDS = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -112,14 +109,14 @@ fun SettingsScreen(
     isUpdatingFilters: Boolean,
     onUpdateFiltersClick: () -> Unit,
     onClearPrivacyData: (clearCookies: Boolean, clearStorage: Boolean, clearCache: Boolean) -> Unit,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    filterUpdateMessage: String? = null
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
     val semanticColors = LocalAFSemanticColors.current
     val haptic = LocalHapticFeedback.current
 
     if (showClearDialog) {
-        BackHandler(enabled = true) { showClearDialog = false }
         PrivacyClearDialog(
             onConfirm = { cookies, storage, cache ->
                 onClearPrivacyData(cookies, storage, cache)
@@ -167,7 +164,6 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp)
-                .navigationBarsPadding()
         ) {
             SettingsSectionHeader(
                 title = stringResource(R.string.settings_section_shields),
@@ -218,6 +214,14 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall.merge(TabularNumericStyle),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (!filterUpdateMessage.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = filterUpdateMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semanticColors.shieldGreen
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -240,7 +244,7 @@ fun SettingsScreen(
                             ),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
                             Text(
                                 text = stringResource(R.string.action_update),
@@ -426,7 +430,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    DEFAULT_SPEEDS.forEach { spd ->
+                    PLAYBACK_SPEED_OPTIONS.forEach { spd ->
                         val selected = kotlin.math.abs(defaultPlaybackSpeed - spd) < 0.05f
                         Surface(
                             onClick = {

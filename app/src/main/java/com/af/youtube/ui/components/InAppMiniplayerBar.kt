@@ -77,11 +77,16 @@ fun Modifier.miniplayerDragGesture(
     onExpand: () -> Unit,
     onDismiss: () -> Unit
 ): Modifier = pointerInput(key) {
+    var dragHorizontal: Boolean? = null
     detectDragGestures(
+        onDragStart = { dragHorizontal = null },
         onDrag = { change, dragAmount ->
             change.consume()
+            if (dragHorizontal == null && (abs(dragAmount.x) > 4f || abs(dragAmount.y) > 4f)) {
+                dragHorizontal = abs(dragAmount.x) > abs(dragAmount.y)
+            }
             scope.launch {
-                if (abs(dragAmount.x) > abs(dragAmount.y) || abs(offsetX.value) > 12f) {
+                if (dragHorizontal == true) {
                     offsetX.snapTo(offsetX.value + dragAmount.x)
                 } else {
                     offsetY.snapTo((offsetY.value + dragAmount.y).coerceIn(-expandThresholdPx * 1.6f, dismissYPx * 1.5f))
@@ -89,6 +94,7 @@ fun Modifier.miniplayerDragGesture(
             }
         },
         onDragEnd = {
+            dragHorizontal = null
             scope.launch {
                 when {
                     offsetY.value <= -expandThresholdPx -> {
@@ -109,6 +115,7 @@ fun Modifier.miniplayerDragGesture(
             }
         },
         onDragCancel = {
+            dragHorizontal = null
             scope.launch {
                 launch { offsetX.animateTo(0f) }
                 launch { offsetY.animateTo(0f) }

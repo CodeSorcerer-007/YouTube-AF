@@ -44,14 +44,47 @@
         sendToNative({ type: 'haptic' });
     }
 
+    function isElementTrulyVisible(el) {
+        if (!el) return false;
+        try {
+            if (el.offsetWidth === 0 && el.offsetHeight === 0) return false;
+            const style = window.getComputedStyle(el);
+            return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function firstTrulyVisibleElement(selector, rootNode, minWidth, minHeight) {
+        const scope = rootNode || document;
+        const list = scope.querySelectorAll(selector);
+        const minW = minWidth || 1;
+        const minH = minHeight || 1;
+        for (let i = 0; i < list.length; i++) {
+            const el = list[i];
+            if (isElementTrulyVisible(el)) {
+                const r = el.getBoundingClientRect();
+                if (r.width >= minW && r.height >= minH) {
+                    return el;
+                }
+            }
+        }
+        return null;
+    }
+
     function isShortsLocation() {
         const pathname = window.location.pathname || '';
-        return pathname.startsWith('/shorts') ||
-            !!(document.body && (
-                document.body.classList.contains('page-shorts') ||
-                document.body.classList.contains('shorts-carousel')
-            )) ||
-            !!document.querySelector('ytm-shorts-player, ytm-reel-video-renderer, reel-video-in-sequence, .reel-player-overlay-main-content');
+        if (pathname.startsWith('/shorts')) return true;
+        if (pathname.startsWith('/watch') || pathname.startsWith('/results')) return false;
+        const bodyShorts = !!(document.body && (
+            document.body.classList.contains('page-shorts') ||
+            document.body.classList.contains('shorts-carousel')
+        ));
+        if (bodyShorts) return true;
+        return !!firstTrulyVisibleElement(
+            'ytm-shorts-player, ytm-reel-video-renderer, reel-video-in-sequence, ytd-shorts, ytd-reel-video-renderer, .reel-player-overlay-main-content',
+            document, 120, 200
+        );
     }
 
     function updatePageContextClasses() {
@@ -444,8 +477,22 @@
                 html.af-pseudo-fullscreen #app-header,
                 html.af-pseudo-fullscreen .watch-below-the-player,
                 html.af-pseudo-fullscreen ytm-item-section-renderer,
+                html.af-pseudo-fullscreen ytd-watch-flexy #secondary,
+                html.af-pseudo-fullscreen ytd-watch-flexy #below,
+                html.af-pseudo-fullscreen ytd-miniplayer,
+                html.af-pseudo-fullscreen tp-yt-app-drawer,
+                html.af-pseudo-fullscreen ytd-watch-metadata,
+                html.af-pseudo-fullscreen ytd-comments,
                 html.af-pseudo-fullscreen ytm-single-column-watch-next-results-renderer > :not(#player-container-id) {
                     display: none !important;
+                }
+                html.af-pseudo-fullscreen ytd-watch-flexy,
+                html.af-pseudo-fullscreen #columns,
+                html.af-pseudo-fullscreen #primary,
+                html.af-pseudo-fullscreen #primary-inner,
+                html.af-pseudo-fullscreen #player.ytd-watch-flexy {
+                    transform: none !important;
+                    contain: none !important;
                 }
                 html.af-pseudo-fullscreen #player-container-id,
                 html.af-pseudo-fullscreen #player,
@@ -747,10 +794,40 @@
     }
 
     /**
-     * Parses compact UMP control packets for Part 35 (NEXT_REQUEST_POLICY) field 4 (backoffTimeMs).
+     * Parses Part 35 (NEXT_REQUEST_POLICY) payload bytes for field 4 (backoffTimeMs).
      */
-    function inspectUmpBackoffMs(buf) {
-        if (!buf || buf.length < 4 || buf.length > 512) return 0;
+    function inspectPart35BackoffMs(buf, pStart, pEnd) {
+        let fPos = pStart;
+        while (fPos < pEnd) {
+            const tag = readProtoVarint(buf, fPos, pEnd);
+            if (!tag) break;
+            const wire = tag.value & 7;
+            const fieldNum = tag.value >>> 3;
+            if (wire === 0) {
+                const num = readProtoVarint(buf, tag.next, pEnd);
+                if (!num) break;
+                if (fieldNum === 4) return num.value;
+                fPos = num.next;
+            } else if (wire === 2) {
+                const len = readProtoVarint(buf, tag.next, pEnd);
+                if (!len) break;
+                fPos = len.next + len.value;
+            } else if (wire === 5) {
+                fPos = tag.next + 4;
+            } else if (wire === 1) {
+                fPos = tag.next + 8;
+            } else {
+                break;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Incrementally scans UMP part frames for Part 35 (NEXT_REQUEST_POLICY) field 4 (backoffTimeMs),
+     * skipping non-control parts without aborting early on multiplexed control + media chunks.
+     */
+    function scanUmpPartsIncremental(buf) {
         let pos = 0;
         while (pos < buf.length) {
             const partId = readUmpVarint(buf, pos);
@@ -759,35 +836,42 @@
             if (!partSize) break;
             const pStart = partSize.next;
             const pEnd = pStart + partSize.value;
-            if (pEnd > buf.length) break;
-            if (partId.value === 35) {
-                let fPos = pStart;
-                while (fPos < pEnd) {
-                    const tag = readProtoVarint(buf, fPos, pEnd);
-                    if (!tag) break;
-                    const wire = tag.value & 7;
-                    const fieldNum = tag.value >>> 3;
-                    if (wire === 0) {
-                        const num = readProtoVarint(buf, tag.next, pEnd);
-                        if (!num) break;
-                        if (fieldNum === 4) return num.value;
-                        fPos = num.next;
-                    } else if (wire === 2) {
-                        const len = readProtoVarint(buf, tag.next, pEnd);
-                        if (!len) break;
-                        fPos = len.next + len.value;
-                    } else if (wire === 5) {
-                        fPos = tag.next + 4;
-                    } else if (wire === 1) {
-                        fPos = tag.next + 8;
-                    } else {
-                        break;
-                    }
-                }
+            if (partId.value === 35 && pEnd <= buf.length) {
+                const backoff = inspectPart35BackoffMs(buf, pStart, pEnd);
+                if (backoff > 0) return { found: true, backoffMs: backoff, nextPos: pEnd, abortLargeMedia: false };
             }
+            if (partSize.value > 65536 && partId.value !== 35) {
+                return { found: false, backoffMs: 0, nextPos: pos, abortLargeMedia: true };
+            }
+            if (pEnd > buf.length) break;
             pos = pEnd;
         }
-        return 0;
+        return { found: false, backoffMs: 0, nextPos: pos, abortLargeMedia: false };
+    }
+
+    function applySabrBackoffDecision(backoffMs, capturedWatchUrl) {
+        if (!backoffMs || window.location.href !== capturedWatchUrl) return;
+        if (backoffMs >= 6000) {
+            if (recoveredColdWatchUrl !== capturedWatchUrl &&
+                (Date.now() - lastPostAdRecoveryMs >= 8000)) {
+                if (pendingSabrRecoveryTimer) {
+                    clearTimeout(pendingSabrRecoveryTimer);
+                    pendingSabrRecoveryTimer = null;
+                }
+                pendingSabrRecoveryTimer = setTimeout(function () {
+                    pendingSabrRecoveryTimer = null;
+                    if (window.location.href !== capturedWatchUrl) return;
+                    const v = getPrimaryVideo();
+                    if (!v || (v.readyState <= 1 && v.currentTime < 0.15 && !v.ended)) {
+                        const p = document.querySelector('#movie_player, .html5-video-player');
+                        attemptWatchRecovery(p, capturedWatchUrl, 'cold-watch-stall');
+                        reportLayoutState();
+                    }
+                }, 120);
+            }
+        } else {
+            sabrWaitUntilMs = Math.max(sabrWaitUntilMs, Date.now() + backoffMs + 1600);
+        }
     }
 
     function handleSabrControlResponse(resp, requestUrl) {
@@ -803,10 +887,12 @@
             if (!cloned.body || typeof cloned.body.getReader !== 'function') return;
             const reader = cloned.body.getReader();
             let collected = new Uint8Array(0);
+            let totalRead = 0;
             const pump = function () {
                 reader.read().then(function (step) {
                     if (step && step.value) {
-                        if (collected.length + step.value.length > 512) {
+                        totalRead += step.value.length;
+                        if (collected.length + step.value.length > 65536 || totalRead > 131072) {
                             try { reader.cancel(); } catch (e) { }
                             return;
                         }
@@ -814,30 +900,25 @@
                         merged.set(collected);
                         merged.set(step.value, collected.length);
                         collected = merged;
+
+                        const scan = scanUmpPartsIncremental(collected);
+                        if (scan.found) {
+                            applySabrBackoffDecision(scan.backoffMs, capturedWatchUrl);
+                            try { reader.cancel(); } catch (e) { }
+                            return;
+                        }
+                        if (scan.abortLargeMedia) {
+                            try { reader.cancel(); } catch (e) { }
+                            return;
+                        }
+                        if (scan.nextPos > 0) {
+                            collected = collected.slice(scan.nextPos);
+                        }
                     }
                     if (!step || step.done) {
-                        const backoffMs = inspectUmpBackoffMs(collected);
-                        if (backoffMs > 0 && window.location.href === capturedWatchUrl) {
-                            if (backoffMs >= 6000) {
-                                // Long ad-tax penalty (>6s): switch off the penalized get_watch slot before timeout stalls
-                                if (!pendingSabrRecoveryTimer &&
-                                    recoveredColdWatchUrl !== capturedWatchUrl &&
-                                    recoveredPostAdUrl !== capturedWatchUrl) {
-                                    pendingSabrRecoveryTimer = setTimeout(function () {
-                                        pendingSabrRecoveryTimer = null;
-                                        if (window.location.href !== capturedWatchUrl) return;
-                                        const v = getPrimaryVideo();
-                                        if (!v || (v.readyState <= 1 && v.currentTime < 0.15 && !v.ended)) {
-                                            const p = document.querySelector('#movie_player, .html5-video-player');
-                                            attemptWatchRecovery(p, capturedWatchUrl, 'cold-watch-stall');
-                                            reportLayoutState();
-                                        }
-                                    }, 120);
-                                }
-                            } else {
-                                // Standard <=4s SABR warmup: defer cold-watch reset so rn=2 completes naturally
-                                sabrWaitUntilMs = Math.max(sabrWaitUntilMs, Date.now() + backoffMs + 1600);
-                            }
+                        const finalScan = scanUmpPartsIncremental(collected);
+                        if (finalScan.found) {
+                            applySabrBackoffDecision(finalScan.backoffMs, capturedWatchUrl);
                         }
                         return;
                     }
@@ -922,7 +1003,10 @@
     let adShowingStartMs = 0;
     let adStuckEndedStartMs = 0;
     let watchZeroStateStartMs = 0;
-    let recoveredPostAdUrl = '';
+    let lastKnownContentSec = 0;
+    let lastPostAdRecoveryUrl = '';
+    let lastPostAdRecoveryMs = 0;
+    let postAdRecoveryCount = 0;
     let recoveredColdWatchUrl = '';
     let lastPromoScanMs = 0;
     let adBoostTimer = null;
@@ -969,14 +1053,37 @@
         return null;
     }
 
+    function parseStartTimeParamSeconds() {
+        try {
+            const rawT = new URLSearchParams(window.location.search).get('t');
+            if (!rawT) return 0;
+            const n = parseInt(rawT.replace(/s$/i, ''), 10);
+            return isFinite(n) && n > 0 ? n : 0;
+        } catch (e) {
+            return 0;
+        }
+    }
+
     function attemptWatchRecovery(player, watchUrl, reason) {
         try {
             if (!player || typeof player.loadVideoById !== 'function') return false;
             const vid = resolveContentVideoId(player);
             if (!vid) return false;
 
-            if (reason === 'cold-watch-stall') recoveredColdWatchUrl = watchUrl;
-            else recoveredPostAdUrl = watchUrl;
+            const resumeSec = reason === 'cold-watch-stall'
+                ? parseStartTimeParamSeconds()
+                : (lastKnownContentSec > 2 ? Math.floor(lastKnownContentSec) : parseStartTimeParamSeconds());
+
+            if (reason === 'cold-watch-stall') {
+                recoveredColdWatchUrl = watchUrl;
+            } else {
+                if (lastPostAdRecoveryUrl !== watchUrl) {
+                    lastPostAdRecoveryUrl = watchUrl;
+                    postAdRecoveryCount = 0;
+                }
+                postAdRecoveryCount++;
+                lastPostAdRecoveryMs = Date.now();
+            }
 
             adEndedTimestamp = 0;
             adShowingStartMs = 0;
@@ -994,20 +1101,9 @@
                     if (userPreferredPlaybackRate <= 4.0) v.playbackRate = userPreferredPlaybackRate;
                 }
             } catch (e) { }
-            player.loadVideoById(vid, 0);
+            player.loadVideoById(vid, resumeSec);
             if (typeof player.playVideo === 'function') player.playVideo();
             return true;
-        } catch (e) {
-            return false;
-        }
-    }
-
-    function isElementTrulyVisible(el) {
-        if (!el) return false;
-        try {
-            if (el.offsetWidth === 0 && el.offsetHeight === 0) return false;
-            const style = window.getComputedStyle(el);
-            return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
         } catch (e) {
             return false;
         }
@@ -1053,7 +1149,6 @@
                 'yt-playability-error-supported-renderers',
                 'tp-yt-paper-dialog[opened]',
                 'ytd-popup-container tp-yt-paper-dialog',
-                'iron-overlay-backdrop',
                 '.opened[aria-modal="true"]',
                 'ytm-mealbar-promo-renderer'
             ];
@@ -1062,9 +1157,11 @@
                 const els = document.querySelectorAll(enforcementSelectors[s]);
                 for (let i = 0; i < els.length; i++) {
                     const el = els[i];
-                    if (el.tagName && el.tagName.toLowerCase() === 'tp-yt-paper-dialog') {
+                    const tag = el.tagName ? el.tagName.toLowerCase() : '';
+                    if (tag === 'tp-yt-paper-dialog' || el.classList.contains('opened')) {
                         const text = el.innerText || '';
-                        if (!text.includes('Ad blocker') && !text.includes('Terms of Service') && !text.includes('ad format')) {
+                        const hasEnforcementChild = !!el.querySelector('ytd-enforcement-message-view-model');
+                        if (!hasEnforcementChild && !text.includes('Ad blocker') && !text.includes('Terms of Service') && !text.includes('ad format')) {
                             continue;
                         }
                     }
@@ -1073,6 +1170,10 @@
                 }
             }
             if (neutralized) {
+                const backdrops = document.querySelectorAll('iron-overlay-backdrop');
+                for (let b = 0; b < backdrops.length; b++) {
+                    backdrops[b].remove();
+                }
                 notifyAdBlocked('Neutralized anti-adblock prompt', 'm.youtube.com', 'COSMETIC_ELEMENT');
                 if (document.body && document.body.style.overflow === 'hidden') document.body.style.overflow = '';
                 if (document.documentElement && document.documentElement.style.overflow === 'hidden') document.documentElement.style.overflow = '';
@@ -1109,6 +1210,11 @@
             adShowingStartMs = 0;
             adStuckEndedStartMs = 0;
             watchZeroStateStartMs = 0;
+            lastKnownContentSec = 0;
+            lastPostAdRecoveryUrl = '';
+            lastPostAdRecoveryMs = 0;
+            postAdRecoveryCount = 0;
+            recoveredColdWatchUrl = '';
             clearSabrWaitState();
             clearBlackoutCurtainOnAllVideos();
         }
@@ -1171,7 +1277,9 @@
                 }
 
                 const isStalledDuringAd = (video.paused || video.readyState <= 1) && adElapsedMs >= 650;
-                if (isWatchRoute && recoveredPostAdUrl !== currentWatchUrl &&
+                const canPostAdRecover = (lastPostAdRecoveryUrl !== currentWatchUrl) ||
+                    (postAdRecoveryCount < 3 && (nowMs - lastPostAdRecoveryMs) >= 8000);
+                if (isWatchRoute && canPostAdRecover &&
                     (isStalledDuringAd || adElapsedMs >= 1100 || (hasAdClass && isEndedTransition))) {
                     if (attemptWatchRecovery(player, currentWatchUrl, 'ad-stall-bypass')) {
                         reportLayoutState();
@@ -1226,6 +1334,10 @@
                     }
                 }
 
+                if (isWatchRoute && video.readyState >= 2 && video.currentTime > 0.5 && isFinite(video.duration) && video.duration > 15) {
+                    lastKnownContentSec = video.currentTime;
+                }
+
                 if (isWatchRoute && adEndedTimestamp > 0) {
                     if (video.readyState >= 2 && video.currentTime > 0.15) {
                         adEndedTimestamp = 0;
@@ -1233,7 +1345,7 @@
                         video.readyState <= 1 &&
                         video.currentTime < 0.2 &&
                         !explicitPauseRequested &&
-                        recoveredPostAdUrl !== currentWatchUrl) {
+                        ((lastPostAdRecoveryUrl !== currentWatchUrl) || (postAdRecoveryCount < 3 && (nowMs - lastPostAdRecoveryMs) >= 8000))) {
                         attemptWatchRecovery(player, currentWatchUrl, 'post-ad-stall');
                         reportLayoutState();
                         return;
@@ -1304,7 +1416,12 @@
     window.__af_seek_to = function (sec) {
         const v = getPrimaryVideo();
         if (v && isFinite(sec)) {
-            v.currentTime = Math.max(0, Number(sec));
+            const target = Math.max(0, Number(sec));
+            try {
+                const p = document.getElementById('movie_player');
+                if (p && typeof p.seekTo === 'function') p.seekTo(target, true);
+            } catch (e) { }
+            v.currentTime = target;
             updateMediaSession(true);
         }
     };
@@ -1313,6 +1430,10 @@
         const v = getPrimaryVideo();
         if (v && isFinite(deltaSec)) {
             const target = Math.max(0, Math.min(v.duration || 999999, v.currentTime + Number(deltaSec)));
+            try {
+                const p = document.getElementById('movie_player');
+                if (p && typeof p.seekTo === 'function') p.seekTo(target, true);
+            } catch (e) { }
             v.currentTime = target;
             updateMediaSession(true);
         }
@@ -1342,10 +1463,13 @@
             }
 
             const inMini = !!(window.__af_inapp_miniplayer || document.documentElement.classList.contains('af-inapp-miniplayer'));
-            let key = '0:0:0:0';
-            let payload = { type: 'player_bounds', left: 0, top: 0, right: 0, bottom: 0 };
+            const vpW = Math.round(window.innerWidth || 0);
+            let key = '0:0:0:0:' + vpW;
+            let payload = { type: 'player_bounds', left: 0, top: 0, right: 0, bottom: 0, viewportW: vpW };
             if ((isWatchPage || isShortsPage) && !isFullscreen && !inMini) {
-                const pc = document.getElementById('player-container-id') || getPrimaryVideo();
+                const pc = document.getElementById('player-container-id') ||
+                    document.querySelector('#movie_player, #player') ||
+                    getPrimaryVideo();
                 if (pc) {
                     const r = pc.getBoundingClientRect();
                     if (r.height > 80 && r.width > 80) {
@@ -1353,8 +1477,8 @@
                         const top = Math.max(0, Math.round(r.top));
                         const right = Math.max(left, Math.round(r.right));
                         const bottom = Math.max(top, Math.round(r.bottom));
-                        key = left + ':' + top + ':' + right + ':' + bottom;
-                        payload = { type: 'player_bounds', left: left, top: top, right: right, bottom: bottom };
+                        key = left + ':' + top + ':' + right + ':' + bottom + ':' + vpW;
+                        payload = { type: 'player_bounds', left: left, top: top, right: right, bottom: bottom, viewportW: vpW };
                     }
                 }
             }
@@ -1405,14 +1529,15 @@
 
     function findOpenInPageOverlay() {
         try {
-            // 1. Mobile/desktop interactive search input overlay (exclude passive results pill unless focused/suggesting)
+            // 1. Mobile/desktop interactive search input overlay (ignore passive/unfocused inline search inputs)
             const activeEl = document.activeElement;
             const searchSuggest = firstTrulyVisibleElement(
-                'ytm-search-suggestions-section, .gstl_50, ytd-searchbox[has-focus], [role="listbox"].ytSearchboxComponentSuggestionsContainer',
+                'ytm-search-suggestions-section, .gstl_50, ytd-searchbox[has-focus], yt-searchbox[has-focus], ' +
+                'ytd-autocomplete-suggestions-renderer, .sbsb_a, [role="listbox"].ytSearchboxComponentSuggestionsContainer',
                 document, 120, 50
             );
             const searchHeaderActive = firstTrulyVisibleElement(
-                'ytm-mobile-topbar-renderer[mode="search"], header.mobile-topbar-header[data-mode="search"], ytm-search-bar-renderer',
+                'ytm-mobile-topbar-renderer[mode="search"], header.mobile-topbar-header[data-mode="search"]',
                 document, 120, 30
             );
             const searchBackBtn = firstTrulyVisibleElement(
@@ -1426,12 +1551,9 @@
             const isHashSearching = (window.location.hash || '').indexOf('searching') !== -1;
             const isInputFocused = !!(activeEl && activeEl.tagName === 'INPUT' &&
                 (activeEl.name === 'search_query' || activeEl.classList.contains('yt-searchbox-input') ||
-                    activeEl.classList.contains('searchbox-input') || !!activeEl.closest('ytm-searchbox, ytd-searchbox')));
-            const onResultsPage = (window.location.pathname || '').startsWith('/results');
-            const isDesktopHost = !!window.__af_desktop_mode || (window.location.hostname || '').startsWith('www.');
-            if (isHashSearching || !!searchSuggest || isInputFocused || !!searchBackBtn ||
-                (!isDesktopHost && !onResultsPage && !isShortsLocation() && (!!searchHeaderActive || !!searchInput))) {
-                return { kind: 'search', el: searchHeaderActive || searchInput || searchSuggest || searchBackBtn || document.body };
+                    activeEl.classList.contains('searchbox-input') || !!activeEl.closest('ytm-searchbox, ytd-searchbox, yt-searchbox')));
+            if (isHashSearching || !!searchSuggest || isInputFocused || !!searchBackBtn || !!searchHeaderActive) {
+                return { kind: 'search', el: searchHeaderActive || searchSuggest || searchBackBtn || (isInputFocused ? activeEl : searchInput) || document.body };
             }
 
             // 2. Expanded watch engagement panels (Comments, Description, Live Chat, Chapters, Transcript)
@@ -1455,7 +1577,7 @@
                 }
             }
 
-            // 3. Genuine modal dialogs & bottom sheets (ignore Shorts feed HUD and 48x48 inert stubs)
+            // 3. Genuine modal dialogs & bottom sheets (ignore Shorts feed HUD)
             const strictModalSelectors = [
                 'tp-yt-paper-dialog[opened]',
                 'dialog[open]',
@@ -1471,7 +1593,7 @@
             const modals = document.querySelectorAll(sheetSelectors.join(', '));
             for (let i = modals.length - 1; i >= 0; i--) {
                 const m = modals[i];
-                if (m.closest && m.closest('ytm-shorts-player, ytm-reel-video-renderer, reel-video-in-sequence')) continue;
+                if (m.closest && m.closest('ytm-shorts-player, ytm-reel-video-renderer, reel-video-in-sequence, ytd-reel-video-renderer, ytd-shorts')) continue;
                 if (isElementTrulyVisible(m)) {
                     const r = m.getBoundingClientRect();
                     if (r.width >= 180 && r.height >= 100) {
@@ -1508,23 +1630,36 @@
         try {
             const ov = findOpenInPageOverlay();
             if (!ov) return false;
+            let didAct = false;
 
             if (ov.kind === 'search') {
+                const isDesktopHost = !!window.__af_desktop_mode || (window.location.hostname || '').startsWith('www.');
                 const backBtn = firstTrulyVisibleElement(
                     'button.mobile-topbar-back-arrow, .searchbox-back-button, ' +
                     'button.overlay-close-button[aria-label*="Close search" i], ' +
-                    'ytm-mobile-topbar-renderer button[aria-label*="Back" i], ' +
-                    'ytd-searchbox button[aria-label*="Clear" i]',
+                    'ytm-mobile-topbar-renderer button[aria-label*="Back" i]',
                     document, 20, 20
                 );
                 if (backBtn) {
                     backBtn.click();
+                    didAct = true;
                 } else {
                     const closeTiny = document.querySelector('button.overlay-close-button[aria-label*="Close search" i]');
-                    if (closeTiny) closeTiny.click();
+                    if (closeTiny) {
+                        closeTiny.click();
+                        didAct = true;
+                    }
                 }
-                if (document.activeElement && typeof document.activeElement.blur === 'function') {
-                    document.activeElement.blur();
+                const active = document.activeElement;
+                if (active && active.tagName === 'INPUT' && typeof active.blur === 'function') {
+                    active.blur();
+                    didAct = true;
+                }
+                if (isDesktopHost && !didAct) {
+                    didAct = true;
+                    document.body && document.body.click();
+                } else if ((window.location.hash || '').indexOf('searching') !== -1 && !didAct) {
+                    didAct = true;
                 }
             } else if (ov.kind === 'panel') {
                 const closeBtn = firstTrulyVisibleElement(
@@ -1536,9 +1671,14 @@
                 );
                 if (closeBtn) {
                     closeBtn.click();
+                    didAct = true;
                 } else {
-                    const scrim = ov.el.querySelector('ytw-scrim, button.ytWebScrimHiddenButton');
-                    if (scrim) scrim.click();
+                    const scrim = ov.el.querySelector('ytw-scrim, button.ytWebScrimHiddenButton') ||
+                        document.querySelector('ytw-scrim, button.ytWebScrimHiddenButton');
+                    if (scrim) {
+                        scrim.click();
+                        didAct = true;
+                    }
                 }
             } else if (ov.kind === 'modal') {
                 const closeBtn = firstTrulyVisibleElement(
@@ -1549,25 +1689,37 @@
                 );
                 if (closeBtn) {
                     closeBtn.click();
+                    didAct = true;
                 } else {
                     const backdrop = document.querySelector(
-                        '.ytm-bottom-sheet-overlay-backdrop, tp-yt-iron-overlay-backdrop[opened], .dialog-backdrop'
+                        '.ytm-bottom-sheet-overlay-backdrop, .bottom-sheet-backdrop, tp-yt-iron-overlay-backdrop[opened], .dialog-backdrop, ytw-scrim, button.ytWebScrimHiddenButton'
                     );
-                    if (backdrop) backdrop.click();
+                    if (backdrop) {
+                        backdrop.click();
+                        didAct = true;
+                    } else if (ov.el.tagName === 'TP-YT-IRON-DROPDOWN') {
+                        didAct = true;
+                        document.body && document.body.click();
+                    }
                 }
             }
 
-            try {
-                const escDown = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true });
-                (ov.el || document).dispatchEvent(escDown);
-                if (document.activeElement && typeof document.activeElement.blur === 'function') {
-                    document.activeElement.blur();
-                }
-            } catch (e) { }
+            if (didAct) {
+                try {
+                    const escDown = new KeyboardEvent('keydown', {
+                        key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
+                        bubbles: true, cancelable: true, composed: true
+                    });
+                    (ov.el || document).dispatchEvent(escDown);
+                    document.body && document.body.dispatchEvent(escDown);
+                    document.dispatchEvent(escDown);
+                    window.dispatchEvent(escDown);
+                } catch (e) { }
+            }
 
             setTimeout(reportLayoutState, 80);
-            setTimeout(reportLayoutState, 220);
-            return true;
+            setTimeout(reportLayoutState, 240);
+            return didAct;
         } catch (e) {
             return false;
         }
@@ -1618,7 +1770,7 @@
         const isShortsPage = updatePageContextClasses();
         const isWatchPage = pathname.startsWith('/watch') || isShortsPage;
 
-        const miniPlayerEl = document.querySelector('ytm-miniplayer, .ytm-miniplayer');
+        const miniPlayerEl = document.querySelector('ytm-miniplayer, .ytm-miniplayer, ytd-miniplayer[active]');
         const isMiniPlayer = !!(miniPlayerEl && isElementTrulyVisible(miniPlayerEl));
         const isPlaying = video ? (!video.paused && !video.ended && (isWatchPage || isMiniPlayer)) : false;
         const isFullscreen = isCurrentlyFullscreen();
@@ -1873,7 +2025,11 @@
         return true;
     };
 
+    let lastFullscreenTriggerTapMs = 0;
+    let suppressNextNativeExitNotify = false;
+
     window.__af_exit_fullscreen = function () {
+        suppressNextNativeExitNotify = true;
         markFullscreenTransition();
         if (document.documentElement) {
             document.documentElement.classList.remove('af-pseudo-fullscreen');
@@ -1895,6 +2051,7 @@
             if (document.exitFullscreen) document.exitFullscreen().catch(function () { });
             else if (document.webkitExitFullscreen) document.webkitExitFullscreen().catch(function () { });
         }
+        setTimeout(function () { suppressNextNativeExitNotify = false; }, 500);
         window.__af_repaint_video();
         reportLayoutState();
         return true;
@@ -1933,6 +2090,7 @@
         }
         if (isFullscreenTriggerElement(e.target)) {
             markFullscreenTransition();
+            lastFullscreenTriggerTapMs = Date.now();
             if (document.documentElement.classList.contains('af-pseudo-fullscreen') &&
                 !(document.fullscreenElement || document.webkitFullscreenElement)) {
                 e.preventDefault();
@@ -2016,7 +2174,14 @@
         const nativeFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
         if (!nativeFs) {
             document.documentElement.classList.remove('af-pseudo-fullscreen');
-            if (document.body) document.body.classList.remove('af-pseudo-fullscreen');
+            document.documentElement.classList.remove('af-fullscreen-extended');
+            if (document.body) {
+                document.body.classList.remove('af-pseudo-fullscreen');
+                document.body.classList.remove('af-fullscreen-extended');
+            }
+            if (!suppressNextNativeExitNotify && (Date.now() - lastFullscreenTriggerTapMs < 1500)) {
+                sendToNative({ type: 'manual_fullscreen_exit' });
+            }
         }
         markFullscreenTransition();
         reportLayoutState();
@@ -2101,7 +2266,7 @@
         const pathname = window.location.pathname || '';
         const isShorts = isShortsLocation();
         const isWatch = pathname.startsWith('/watch') || isShorts;
-        const miniPlayerEl = document.querySelector('ytm-miniplayer, .ytm-miniplayer');
+        const miniPlayerEl = document.querySelector('ytm-miniplayer, .ytm-miniplayer, ytd-miniplayer[active]');
         const isMiniPlayer = !!(miniPlayerEl && isElementTrulyVisible(miniPlayerEl));
         const inMediaContext = isWatch || isMiniPlayer;
 
@@ -2316,6 +2481,7 @@
 
     // Single coalesced MutationObserver instead of redundant DOM observers + 250ms poll
     let scheduledRaf = 0;
+    let scheduledTrailingTimer = 0;
     let lastMutationCheckMs = 0;
 
     function scheduleStateRefresh(immediate) {
@@ -2324,13 +2490,26 @@
                 cancelAnimationFrame(scheduledRaf);
                 scheduledRaf = 0;
             }
+            if (scheduledTrailingTimer) {
+                clearTimeout(scheduledTrailingTimer);
+                scheduledTrailingTimer = 0;
+            }
             lastMutationCheckMs = Date.now();
             handleVideoAdState();
             return;
         }
         if (scheduledRaf) return;
         const now = Date.now();
-        if (now - lastMutationCheckMs < 140) return;
+        const remaining = 140 - (now - lastMutationCheckMs);
+        if (remaining > 0) {
+            if (!scheduledTrailingTimer) {
+                scheduledTrailingTimer = setTimeout(function () {
+                    scheduledTrailingTimer = 0;
+                    scheduleStateRefresh(false);
+                }, remaining + 16);
+            }
+            return;
+        }
         scheduledRaf = window.requestAnimationFrame(function () {
             scheduledRaf = 0;
             lastMutationCheckMs = Date.now();
@@ -2348,6 +2527,14 @@
                     scheduleStateRefresh(true);
                     return;
                 }
+            } else if (m.type === 'childList' && m.addedNodes && m.addedNodes.length > 0) {
+                for (let n = 0; n < m.addedNodes.length; n++) {
+                    const tag = m.addedNodes[n].tagName;
+                    if (tag === 'VIDEO' || tag === 'YTM-AD-SLOT-RENDERER' || tag === 'YTD-AD-SLOT-RENDERER') {
+                        scheduleStateRefresh(true);
+                        return;
+                    }
+                }
             }
         }
         scheduleStateRefresh(false);
@@ -2357,11 +2544,12 @@
         const root = document.body || document.documentElement;
         if (root) {
             try {
+                observer.disconnect();
                 observer.observe(root, {
                     childList: true,
                     subtree: true,
                     attributes: true,
-                    attributeFilter: ['class']
+                    attributeFilter: ['class', 'open', 'opened', 'hidden', 'aria-hidden', 'aria-modal', 'has-focus', 'mode', 'data-mode', 'visibility', 'style']
                 });
             } catch (e) { }
             applyCurrentTheme();
@@ -2379,10 +2567,25 @@
         }, { once: true });
     }
 
+    ['focusin', 'focusout'].forEach(function (evt) {
+        document.addEventListener(evt, function () {
+            scheduleStateRefresh(false);
+        }, true);
+    });
+
     window.__af_reinit_shields = function () {
+        userPreferredPlaybackRate = window.__af_preferred_speed || 1.0;
+        if (window.__af_inapp_miniplayer !== undefined) {
+            document.documentElement.classList.toggle('af-inapp-miniplayer', !!window.__af_inapp_miniplayer);
+            if (document.body) document.body.classList.toggle('af-inapp-miniplayer', !!window.__af_inapp_miniplayer);
+        }
         updatePageContextClasses();
         applyCurrentTheme();
         handleVideoAdState();
+        const v = getPrimaryVideo();
+        if (v && !wasAdShowing && v.playbackRate !== userPreferredPlaybackRate && userPreferredPlaybackRate <= 4.0) {
+            try { v.playbackRate = userPreferredPlaybackRate; } catch (e) { }
+        }
         optimizePlaybackQuality();
         updateMediaSession(true);
         loadSponsorSegmentsForVideo(extractCurrentVideoId());
@@ -2393,12 +2596,13 @@
         const nowShorts = updatePageContextClasses();
         applyCurrentTheme();
         handleVideoAdState();
-        if (!wasShorts && nowShorts) {
-            setTimeout(function () {
-                updatePageContextClasses();
+        setTimeout(function () {
+            const updatedShorts = updatePageContextClasses();
+            if ((!wasShorts && (nowShorts || updatedShorts)) || (wasShorts && !updatedShorts)) {
                 window.dispatchEvent(new Event('resize'));
-            }, 80);
-        }
+            }
+            handleVideoAdState();
+        }, 90);
     }
 
     ['pushState', 'replaceState'].forEach(function (method) {
@@ -2451,13 +2655,15 @@
 
     document.addEventListener('click', function (e) {
         const a = e.target && e.target.closest ? e.target.closest('a') : null;
-        if (a && a.href && (a.href.startsWith('intent://') || a.href.startsWith('vnd.youtube:'))) {
+        if (a && a.href && a.href.startsWith('vnd.youtube:')) {
             e.preventDefault();
             e.stopPropagation();
-            let fallback = 'https://m.youtube.com';
-            const match = a.href.match(/intent:\/\/([^#]+)/);
-            if (match) fallback = 'https://' + match[1];
-            window.location.href = fallback;
+            const host = window.__af_desktop_mode ? 'www.youtube.com' : 'm.youtube.com';
+            const clean = a.href.replace(/^vnd\.youtube:\/{0,2}/i, '').replace(/^\//, '');
+            const target = clean.startsWith('watch') || clean.startsWith('shorts') || clean.startsWith('@') || clean.startsWith('channel')
+                ? ('https://' + host + '/' + clean)
+                : ('https://' + host + '/watch?v=' + clean);
+            window.location.href = target;
         }
     }, true);
 

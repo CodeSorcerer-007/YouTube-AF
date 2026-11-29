@@ -11,6 +11,7 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -186,6 +187,23 @@ class MediaPlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
+    private fun buildServiceNotification(): android.app.Notification {
+        val snap = latestSnapshot
+        val title = snap.title.ifBlank { getString(R.string.app_name) }
+        val text = if (snap.isActive && snap.author.isNotBlank()) {
+            snap.author
+        } else {
+            getString(R.string.notification_channel_playback)
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_af_playback)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSilent(true)
+            .setOngoing(snap.isPlaying)
+            .build()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
@@ -197,26 +215,23 @@ class MediaPlaybackService : MediaSessionService() {
                     latestSnapshot = it
                     syncWakeLockForSnapshot(it)
                 }
-                if (!latestSnapshot.isActive) {
-                    val fallback = NotificationCompat.Builder(this, CHANNEL_ID)
-                        .setSmallIcon(R.drawable.ic_stat_af_playback)
-                        .setContentTitle(getString(R.string.app_name))
-                        .setContentText(getString(R.string.notification_channel_playback))
-                        .setSilent(true)
-                        .build()
-                    startForeground(NOTIFICATION_ID, fallback)
-                }
+                startForeground(NOTIFICATION_ID, buildServiceNotification())
                 webPlayer?.notifyStateChanged()
+            }
+            Intent.ACTION_MEDIA_BUTTON -> {
+                if (!PlaybackManager.hasActiveController() || !latestSnapshot.isActive) {
+                    startForeground(NOTIFICATION_ID, buildServiceNotification())
+                    stopPlaybackAndService()
+                    return START_NOT_STICKY
+                }
             }
         }
         return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val snapshot = latestSnapshot
-        if (!snapshot.isPlaying) {
-            stopPlaybackAndService()
-        }
+        // WebView playback runs inside MainActivity; stop service on task swipe to prevent zombie notifications.
+        stopPlaybackAndService()
         super.onTaskRemoved(rootIntent)
     }
 
@@ -240,19 +255,30 @@ class MediaPlaybackService : MediaSessionService() {
 
         serviceScope.launch {
             var lastNotificationSignature = ""
+            var lastNotifiedPositionMs = 0L
+            var lastNotifiedElapsedMs = 0L
             sessionManager.snapshotFlow.collectLatest { snap ->
                 latestSnapshot = snap
                 syncWakeLockForSnapshot(snap)
                 scheduleSleepTimerIfNeeded(snap)
 
-                if (snap.videoId.isNotBlank() && snap.videoId != currentVideoId) {
-                    currentVideoId = snap.videoId
-                    currentArtworkBytes = artworkCache.getCached(snap.videoId)
+                if (snap.videoId.isBlank()) {
                     artworkFetchJob?.cancel()
-                    if (currentArtworkBytes == null) {
+                    artworkFetchJob = null
+                    currentVideoId = ""
+                    currentArtworkBytes = null
+                } else {
+                    val videoChanged = snap.videoId != currentVideoId
+                    if (videoChanged) {
+                        currentVideoId = snap.videoId
+                        currentArtworkBytes = artworkCache.getCached(snap.videoId)
+                        artworkFetchJob?.cancel()
+                    }
+                    if (currentArtworkBytes == null && artworkFetchJob?.isActive != true) {
+                        val targetId = snap.videoId
                         artworkFetchJob = serviceScope.launch {
-                            val fetched = artworkCache.fetchArtworkBytes(snap.videoId)
-                            if (fetched != null && currentVideoId == snap.videoId) {
+                            val fetched = artworkCache.fetchArtworkBytes(targetId)
+                            if (fetched != null && currentVideoId == targetId) {
                                 currentArtworkBytes = fetched
                                 webPlayer?.notifyStateChanged()
                             }
@@ -260,10 +286,19 @@ class MediaPlaybackService : MediaSessionService() {
                     }
                 }
 
-                // Only invalidate Media3 state on semantic state transitions (never every 2s clock tick)
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val projectedPos = if (snap.isPlaying && lastNotifiedElapsedMs > 0L) {
+                    lastNotifiedPositionMs + ((nowElapsed - lastNotifiedElapsedMs).coerceAtLeast(0L) * snap.playbackSpeed).toLong()
+                } else {
+                    lastNotifiedPositionMs
+                }
+                val positionJumped = kotlin.math.abs(snap.positionMs - projectedPos) > 2_000L
+
                 val sig = "${snap.isActive}|${snap.isPlaying}|${snap.videoId}|${snap.title}|${snap.author}|${snap.durationMs}|${snap.playbackSpeed}"
-                if (sig != lastNotificationSignature) {
+                if (sig != lastNotificationSignature || positionJumped) {
                     lastNotificationSignature = sig
+                    lastNotifiedPositionMs = snap.positionMs
+                    lastNotifiedElapsedMs = nowElapsed
                     webPlayer?.notifyStateChanged()
                 }
             }
@@ -303,9 +338,8 @@ class MediaPlaybackService : MediaSessionService() {
         val needsWakeLock = snap.isActive && snap.isPlaying && isScreenOff
         if (needsWakeLock) {
             try {
-                if (wakeLock?.isHeld == false) {
-                    wakeLock?.acquire(3 * 60 * 60 * 1000L)
-                }
+                // Non-refcounted acquire extends timeout cleanly for long (>3h) background playback sessions
+                wakeLock?.acquire(3 * 60 * 60 * 1000L)
             } catch (_: Exception) { }
         } else {
             releaseWakeLock()
