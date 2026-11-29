@@ -63,13 +63,15 @@ class AdBlockStatsRepository {
 
         val now = System.currentTimeMillis()
         _recentBlockedFlow.update { current ->
-            val first = current.firstOrNull()
-            // Collapse consecutive duplicate domain+rule blocks cleanly instead of flooding the log UI
-            if (first != null && first.domain == domain && first.matchedRule == rule && first.category == category) {
+            val existingIdx = current.indexOfFirst {
+                it.domain == domain && it.matchedRule == rule && it.category == category
+            }
+            if (existingIdx >= 0) {
+                val existing = current[existingIdx]
                 buildList(current.size) {
-                    add(first.copy(hitCount = first.hitCount + 1, timestamp = now))
-                    for (i in 1 until current.size) {
-                        add(current[i])
+                    add(existing.copy(url = url, hitCount = existing.hitCount + 1, timestamp = now))
+                    for (i in current.indices) {
+                        if (i != existingIdx) add(current[i])
                     }
                 }
             } else {

@@ -66,6 +66,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -250,8 +252,8 @@ fun SettingsScreen(
                                 contentColor = if (semanticColors.isDark) Color.Black else Color.White
                             ),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.defaultMinSize(minWidth = 92.dp, minHeight = 48.dp)
                         ) {
                             Text(
                                 text = stringResource(R.string.action_update),
@@ -453,13 +455,19 @@ fun SettingsScreen(
                             border = BorderStroke(
                                 0.8.dp,
                                 if (selected) semanticColors.crimson else semanticColors.hairline
-                            )
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
+                                .semantics {
+                                    this.role = Role.Tab
+                                    this.selected = selected
+                                }
                         ) {
                             Text(
                                 text = "${spd}x",
                                 style = MaterialTheme.typography.labelLarge.merge(TabularNumericStyle),
                                 color = if (selected) semanticColors.crimson else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             )
                         }
                     }
@@ -532,8 +540,8 @@ fun SettingsScreen(
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.defaultMinSize(minWidth = 92.dp, minHeight = 48.dp)
                     ) {
                         Text(
                             text = stringResource(R.string.action_view_library),
@@ -594,8 +602,8 @@ fun SettingsScreen(
                                 contentColor = if (semanticColors.isDark) Color.Black else Color.White
                             ),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.defaultMinSize(minWidth = 92.dp, minHeight = 48.dp)
                         ) {
                             Text(
                                 text = stringResource(R.string.action_update),

@@ -58,6 +58,18 @@ data class VideoQualityOption(
         }
 }
 
+enum class VideoQualityPreset(
+    val height: Int,
+    val title: String,
+    val subtitle: String,
+    val isHd: Boolean
+) {
+    FULL_HD_1080(1080, "1080p · Full HD", "Crisp clarity · Gallery & social ready", true),
+    HD_720(720, "720p · HD", "Standard HD · Fast download & low data", true),
+    SD_480(480, "480p · Standard", "Smooth playback · Low storage footprint", false),
+    COMPACT_360(360, "360p · Compact", "Minimal data usage · Instant download", false);
+}
+
 data class StreamProbeResult(
     val videoUrl: String,
     val videoId: String,
@@ -286,7 +298,11 @@ object DownloadFormatSelector {
     }
 
     fun buildBestMaxQualitySelector(): String =
-        "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio[acodec^=mp4a]/bestvideo+bestaudio/best"
+        "bestvideo[height<=1080][vcodec^=avc1]+bestaudio[acodec^=mp4a]/" +
+            "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/" +
+            "bestvideo[height<=1080]+bestaudio[acodec^=mp4a]/" +
+            "bestvideo[height<=1080]+bestaudio/" +
+            "best[height<=1080]/best"
 
     fun sanitizeFileName(raw: String, maxChars: Int = 72): String {
         val cleaned = raw

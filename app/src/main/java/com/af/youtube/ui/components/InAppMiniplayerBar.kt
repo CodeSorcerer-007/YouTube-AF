@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -157,7 +158,10 @@ fun InAppMiniplayerBar(
     val dismissXPx = with(density) { 96.dp.toPx() }
     val fadeAlpha = computeMiniplayerAlpha(offsetX.value, offsetY.value, dismissXPx, dismissYPx)
 
-    val expandCd = stringResource(R.string.miniplayer_expand_cd)
+    val expandCd = stringResource(
+        R.string.miniplayer_expand_title_cd,
+        title.ifBlank { stringResource(R.string.miniplayer_now_playing) }
+    )
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -209,12 +213,12 @@ fun InAppMiniplayerBar(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
-                        .semantics {
+                        .semantics(mergeDescendants = true) {
                             role = Role.Button
                             contentDescription = expandCd
                         }
                         .clickable(
-                            onClickLabel = expandCd,
+                            onClickLabel = stringResource(R.string.miniplayer_expand_cd),
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onExpand()
@@ -320,10 +324,7 @@ fun InAppMiniplayerThumbnailOverlay(
             .size(width = 128.dp, height = 72.dp)
             .clip(RoundedCornerShape(topStart = 13.dp))
             .graphicsLayer { alpha = fadeAlpha }
-            .semantics {
-                role = Role.Button
-                contentDescription = expandCd
-            }
+            .clearAndSetSemantics {}
             .miniplayerDragGesture(
                 key = dragKey,
                 offsetX = offsetX,

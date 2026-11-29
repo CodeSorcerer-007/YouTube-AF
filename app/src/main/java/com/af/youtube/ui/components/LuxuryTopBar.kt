@@ -40,6 +40,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -165,27 +169,31 @@ fun LuxuryTopBar(
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (showWatchTools) {
+                    val playbackOptionsCd = stringResource(R.string.cd_playback_options)
                     Surface(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onPlaybackOptionsClick()
                         },
                         shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.semantics(mergeDescendants = true) {
+                            contentDescription = playbackOptionsCd
+                        }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Tune,
-                                contentDescription = stringResource(R.string.cd_playback_options),
+                                contentDescription = null,
                                 tint = if (hasSleepTimer || playbackSpeed != 1.0f) {
                                     semanticColors.crimson
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                     if (playbackSpeed != 1.0f) {
                         Spacer(modifier = Modifier.width(4.dp))

@@ -170,4 +170,12 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[PreferencesKeys.LAST_VIDEO_POSITION_MS] = positionMs.coerceAtLeast(0L)
         }
     }
+
+    suspend fun clearLastPlaybackState() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(PreferencesKeys.LAST_VIDEO_URL)
+            prefs.remove(PreferencesKeys.LAST_VIDEO_TITLE)
+            prefs.remove(PreferencesKeys.LAST_VIDEO_POSITION_MS)
+        }
+    }
 }

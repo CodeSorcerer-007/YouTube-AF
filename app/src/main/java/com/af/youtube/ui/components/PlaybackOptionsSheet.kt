@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.af.youtube.R
@@ -275,13 +277,19 @@ private fun OptionPillChip(
         border = BorderStroke(
             0.8.dp,
             if (selected) accent.copy(alpha = 0.65f) else LocalAFSemanticColors.current.hairline
-        )
+        ),
+        modifier = Modifier
+            .defaultMinSize(minHeight = 40.dp)
+            .semantics {
+                this.role = Role.Tab
+                this.selected = selected
+            }
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge.merge(TabularNumericStyle),
             color = if (selected) accent else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
         )
     }
 }

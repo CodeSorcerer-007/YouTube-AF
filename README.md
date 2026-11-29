@@ -4,7 +4,7 @@
 
 <p>
   <strong>Privacy-first Android client for YouTube.</strong><br />
-  Four-layer on-device ad filtering, Jetpack Media3 background audio, hardware Picture-in-Picture, and Material 3 OLED &amp; Light interfaces in a 2.15 MB APK.
+  Four-layer on-device ad filtering, Jetpack Media3 background audio, hardware Picture-in-Picture, and Material 3 OLED &amp; Light interfaces in a 53.89 MB arm64-v8a APK (with per-ABI splits from 47.54 MB).
 </p>
 
 <p>
@@ -12,7 +12,7 @@
     <img src="https://img.shields.io/badge/Release-v2.1.0-D6193B?style=flat-square&logo=android&logoColor=white" alt="Release v2.1.0" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%E2%80%9315_(API_26%E2%80%9335)-141417?style=flat-square" alt="Android 8.0 to 15" />
-  <img src="https://img.shields.io/badge/Signed_APK-~192_MB-0B7A3B?style=flat-square" alt="Signed APK ~192 MB (includes yt-dlp)" />
+  <img src="https://img.shields.io/badge/Signed_APK-53.9_MB_(arm64)-0B7A3B?style=flat-square" alt="Signed APK 53.89 MB arm64-v8a (192.54 MB universal, includes yt-dlp)" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-Apache_2.0-2C2C32?style=flat-square" alt="Apache 2.0 License" />
   </a>
@@ -71,7 +71,7 @@ app/src/main/java/com/af/youtube/
 │   └── stats/                       # AdBlockStatsRepository (deduplicated counts & time-saved estimates)
 ├── playback/PlaybackManager.kt      # PlaybackCommand, PlaybackSessionManager & sleep timer state
 ├── service/                         # MediaPlaybackService (Media3), AFQuickTileService, MediaArtworkCache
-├── webview/                         # YouTubeWebView, YouTubeWebViewClient, YouTubeWebChromeClient
+├── webview/                         # YouTubeWebView, YouTubeWebViewClient, YouTubeWebChromeClient, YouTubeUrlSanitizer, FullscreenEdgeGestureHelper
 ├── pip/
 │   └── PipController.kt             # Encapsulates all PiP lifecycle, params, and RemoteAction buttons
 ├── download/
@@ -85,7 +85,7 @@ app/src/main/java/com/af/youtube/
 │   ├── theme/                       # Color.kt, Type.kt, Theme.kt (LocalAFSemanticColors)
 │   ├── viewmodel/MainViewModel.kt   # Unified UI state, dual-slot miniplayer & shield sheet state
 │   ├── screens/                     # MainScreen.kt, SettingsScreen.kt
-│   └── components/                  # LuxuryTopBar, SubtleShieldPill, ShieldDetailsSheet, InAppMiniplayerBar, PlaybackOptionsSheet, DownloadSheet
+│   └── components/                  # LuxuryTopBar, SubtleShieldPill, ShieldDetailsSheet, InAppMiniplayerBar, PlaybackOptionsSheet, DownloadSheet, FullscreenVideoOverlay, WebViewSlotHost
 ```
 
 ### Filter Engine Pipeline
@@ -106,8 +106,9 @@ app/src/main/java/com/af/youtube/
 ### Signed APK Verification (`v2.1.0`)
 
 - **Application ID**: `com.af.youtube` (`versionCode` `5`, `minSdk` `26`, `targetSdk` `35`)
-- **Asset**: `AF-YouTube-v2.1.0.apk` (≈192 MB universal, includes yt-dlp binary; R8 minification &amp; resource shrinking enabled)
-- **SHA-256**: `d30429360411a0b3d26852ebaf19dfb3ead037e3ee1686c8aee97ef78cbcc63a`
+- **Assets**: `app-arm64-v8a-release.apk` (53.89 MB) &amp; per-ABI splits (`armeabi-v7a` 47.54 MB, `x86` 52.54 MB, `x86_64` 56.74 MB, `universal` 192.54 MB); includes yt-dlp + FFmpeg, R8 minification &amp; resource shrinking
+- **arm64-v8a SHA-256**: `b03a9142cbedb7e4f5092dd4d748bd000d687d6d70fd249a2ac4ce7226a06b01`
+- **Universal SHA-256**: `28e9f12433a05e17d3a2f3cca7368a1f6841647e2f213c5701210953fc31c655`
 - **APK Signer SHA-256**: `ff71b01944c2d1a295fd22479566e0b8b17f21b2d009dd964a8599f595365dee`
 
 ### Local Signing Setup
@@ -138,10 +139,10 @@ Equivalent environment variables: `AF_RELEASE_STORE_FILE`, `AF_RELEASE_STORE_PAS
 ```
 
 Latest verified suite results (`v2.1.0`):
-- **Unit Tests (`testDebugUnitTest`)**: `41` passed, `0` failed, `0` skipped across `10` test classes (includes `MediaDownloadWorkerTest`).
-- **Android Lint (`lintDebug` &amp; `lintVitalRelease`)**: `0` errors.
-- **Instrumented UI, Accessibility &amp; AdBlock (`connectedDebugAndroidTest`)**: `6`+ passed, `0` failed, `0` skipped on Pixel 3a XL (Android 12) (includes `ServiceWorkerInterceptionTest`).
-- **End-to-End ADB Hardware Suite &amp; Release Smoke Check**: `50/50` checks passed (`0` failed, `0` fatal crashes/ANRs/AF errors) + signed release APK (`v2.1.0`, `versionCode 5`) verified on Pixel 3a XL.
+- **Unit Tests (`testDebugUnitTest`)**: `46` passed, `0` failed, `0` skipped across `11` test classes (includes `MediaDownloadWorkerTest` and `YouTubeUrlSanitizerTest`).
+- **Android Lint (`lintDebug` &amp; `lintVitalRelease`)**: `0` errors (`18` warnings: `targetSdk` 35 advisory + library version advisories).
+- **Instrumented UI, Accessibility &amp; AdBlock (`connectedDebugAndroidTest`)**: `10` passed, `0` failed, `0` skipped on Pixel 3a XL (Android 12) (includes `ServiceWorkerInterceptionTest` and `UiAndAccessibilityTest`).
+- **Live Hardware Verification (`app-arm64-v8a-release.apk` on Pixel 3a XL, Android 12)**: Cold start `935 ms` with zero startup permission prompts, `1.88%` jank across `13,692` rendered frames (`90th`/`95th`/`99th` = `20 ms`/`21 ms`/`31 ms`), active 4K playback + `MediaPlaybackService` + `InAppMiniplayerBar` + `DownloadSheet` / `PlaybackOptionsSheet` + `Settings` verified cleanly.
 
 ---
 

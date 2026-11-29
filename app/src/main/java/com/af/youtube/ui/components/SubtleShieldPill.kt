@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.af.youtube.R
 import com.af.youtube.ui.theme.LocalAFSemanticColors
@@ -85,19 +86,19 @@ fun SubtleShieldPill(
         color = containerColor,
         border = BorderStroke(0.8.dp, borderColor),
         modifier = modifier
-            .defaultMinSize(minHeight = 36.dp)
+            .defaultMinSize(minHeight = 40.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .clearAndSetSemantics {
+            .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = labelCd
             }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = if (compact) 11.dp else 13.dp, vertical = 8.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.Shield,
@@ -109,7 +110,8 @@ fun SubtleShieldPill(
             AnimatedContent(
                 targetState = if (isShieldEnabled) blockedCount else -1L,
                 transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) },
-                label = "shield_count_transition"
+                label = "shield_count_transition",
+                modifier = Modifier.clearAndSetSemantics {}
             ) { value ->
                 Text(
                     text = if (value < 0L) {

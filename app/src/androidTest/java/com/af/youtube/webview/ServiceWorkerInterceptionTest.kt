@@ -2,6 +2,7 @@ package com.af.youtube.webview
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.af.youtube.adblock.engine.AdBlockEngine
+import com.af.youtube.adblock.filter.FilterListParser
 import com.af.youtube.adblock.stats.AdBlockStatsRepository
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -39,9 +40,16 @@ class ServiceWorkerInterceptionTest {
 
     @Before
     fun setUp() {
-        // Construct engine with a bare stats repo (no context needed for pure rule matching)
         engine = AdBlockEngine(AdBlockStatsRepository())
         engine.isEnabled = true
+        listOf(
+            "||ads.youtube.com^",
+            "||doubleclick.net^",
+            "||googleadservices.com^",
+            "||imasdk.googleapis.com^"
+        ).forEach { rule ->
+            FilterListParser.parseLine(rule)?.let(engine::addRule)
+        }
     }
 
     @Test
@@ -51,9 +59,6 @@ class ServiceWorkerInterceptionTest {
 
     @Test
     fun adUrlsAreBlockedWhenRulesLoaded() {
-        // With an empty rule set the engine has no rules to match; this test verifies the
-        // evaluate() contract returns ALLOWED (not crash) when rules are absent.
-        // Full rule loading is covered by FilterListParserTest (unit tests).
         for (url in adUrls) {
             val result = engine.evaluate(
                 url = url,
@@ -61,10 +66,10 @@ class ServiceWorkerInterceptionTest {
                 isForMainFrame = false,
                 pageOriginHost = "m.youtube.com"
             )
-            // Result type must not throw — just verify evaluate() completes
-            assert(result.isBlocked || !result.isBlocked) {
-                "evaluate() must not throw for $url"
-            }
+            assertTrue(
+                "Expected '$url' to be BLOCKED by AdBlockEngine",
+                result.isBlocked
+            )
         }
     }
 

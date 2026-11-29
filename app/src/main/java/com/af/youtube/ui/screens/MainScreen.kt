@@ -9,42 +9,20 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebChromeClient
-import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -61,22 +39,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -92,12 +62,13 @@ import com.af.youtube.download.DownloadFormatSelector
 import com.af.youtube.playback.SleepTimerOption
 import com.af.youtube.ui.components.ConnectionErrorOverlay
 import com.af.youtube.ui.components.DownloadSheet
+import com.af.youtube.ui.components.FullscreenVideoOverlay
 import com.af.youtube.ui.components.InAppMiniplayerBar
 import com.af.youtube.ui.components.InAppMiniplayerThumbnailOverlay
 import com.af.youtube.ui.components.LuxuryTopBar
-import com.af.youtube.ui.components.NativePlayerGestureOverlay
 import com.af.youtube.ui.components.PlaybackOptionsSheet
 import com.af.youtube.ui.components.ShieldDetailsSheet
+import com.af.youtube.ui.components.WebViewSlotHost
 import com.af.youtube.ui.components.computeMiniplayerAlpha
 import com.af.youtube.ui.theme.LocalAFSemanticColors
 import com.af.youtube.ui.viewmodel.MainViewModel
@@ -1007,100 +978,28 @@ fun MainScreen(
                             isInAppMini -> "MINI"
                             else -> "PARKED"
                         }
-                        val slotModifier = when {
-                            isForeground -> {
-                                val baseMod = if (isAnyFullscreen || isInPipMode) {
-                                    Modifier.fillMaxSize()
-                                } else {
-                                    Modifier
-                                        .fillMaxSize()
-                                        .navigationBarsPadding()
-                                        .imePadding()
-                                }
-                                baseMod
-                                    .zIndex(0f)
-                                    .graphicsLayer {
-                                        if (!isAnyFullscreen && !isInPipMode && dragPx > 0f) {
-                                            translationY = dragPx * 0.58f
-                                            val s = 1f - 0.14f * dragFraction
-                                            scaleX = s
-                                            scaleY = s
-                                        }
-                                    }
-                            }
-                            isInAppMini -> {
-                                val anchorMod = miniCutoutBaseOffset?.let { base ->
-                                    Modifier
-                                        .align(Alignment.TopStart)
-                                        .offset {
-                                            IntOffset(
-                                                base.x + miniOffsetX.value.roundToInt(),
-                                                base.y + miniOffsetY.value.roundToInt()
-                                            )
-                                        }
-                                } ?: Modifier
-                                    .align(Alignment.BottomStart)
-                                    .navigationBarsPadding()
-                                    .padding(start = 10.dp, bottom = dynamicDockBottomDp + 2.5.dp)
-                                    .offset { IntOffset(miniOffsetX.value.roundToInt(), miniOffsetY.value.roundToInt()) }
-
-                                anchorMod
-                                    .size(width = 128.dp, height = 72.dp)
-                                    .clip(RoundedCornerShape(topStart = 13.dp))
-                                    .zIndex(3f)
-                                    .graphicsLayer { alpha = miniCardAlpha }
-                            }
-                            else -> {
-                                Modifier
-                                    .align(Alignment.TopStart)
-                                    .size(1.dp)
-                                    .zIndex(-1f)
-                                    .graphicsLayer { alpha = 0f }
-                            }
-                        }
-
-                        AndroidView(
-                            modifier = slotModifier,
-                            factory = { ctx ->
-                                val wv = obtainOrCreateWebView(ctx, slotIdx)
-                                val isPipTarget = isInPipMode && uiState.minimizedSlot != null && slotIdx == uiState.minimizedSlot
-                                if (!isPipTarget && slotRole == "FG") {
-                                    wv.isMiniPlayerTouchLocked = false
-                                    wv.setInAppMiniPlayer(false)
-                                }
-                                val recoverUrl = pendingRecoveryUrlBySlot.remove(slotIdx)
-                                if (!recoverUrl.isNullOrBlank()) {
-                                    wv.loadUrl(recoverUrl)
-                                } else if (wv.url.isNullOrEmpty() && slotIdx == 0 && uiState.minimizedSlot == null) {
-                                    val ev = incomingActionEvent
-                                    if (ev != null) {
-                                        lastHandledActionNonce = ev.nonce
-                                        when (ev) {
-                                            is IncomingActionEvent.OpenUrl -> wv.loadUrl(ev.url)
-                                            is IncomingActionEvent.OpenSearch -> wv.openYouTubeSearch()
-                                            is IncomingActionEvent.OpenShields -> {
-                                                wv.openYouTubeHome()
-                                                viewModel.setShieldSheetVisible(true)
-                                            }
-                                        }
-                                        onConsumeIncomingAction(ev.nonce)
-                                    } else {
-                                        wv.openYouTubeHome()
-                                    }
-                                }
-                                onWebViewAttached(audioWebView ?: wv)
-                                wv
-                            },
-                            update = { webView ->
-                                webView.isCustomHapticFeedbackEnabled = hapticFeedbackEnabled
-                                webView.isMiniPlayerTouchLocked = !isForeground
-                                if (webView.lastVisualRole != slotRole) {
-                                    webView.lastVisualRole = slotRole
-                                    if (slotRole != "PARKED") {
-                                        webView.forceViewportRelayout()
-                                    }
-                                }
-                            }
+                        WebViewSlotHost(
+                            slotIdx = slotIdx,
+                            slotRole = slotRole,
+                            isFullscreenOrPip = isAnyFullscreen || isInPipMode,
+                            isForeground = isForeground,
+                            dragPx = dragPx,
+                            dragFraction = dragFraction,
+                            miniCutoutBaseOffset = miniCutoutBaseOffset,
+                            miniOffsetX = miniOffsetX.value,
+                            miniOffsetY = miniOffsetY.value,
+                            miniCardAlpha = miniCardAlpha,
+                            dynamicDockBottomDp = dynamicDockBottomDp,
+                            minimizedSlot = uiState.minimizedSlot,
+                            isInPipMode = isInPipMode,
+                            incomingActionEvent = incomingActionEvent,
+                            onObtainWebView = ::obtainOrCreateWebView,
+                            onConsumePendingRecoveryUrl = { idx -> pendingRecoveryUrlBySlot.remove(idx) },
+                            onMarkActionHandled = { nonce -> lastHandledActionNonce = nonce },
+                            onOpenShieldsSheet = { viewModel.setShieldSheetVisible(true) },
+                            onConsumeIncomingAction = onConsumeIncomingAction,
+                            onAttachAudioWebView = { wv -> onWebViewAttached(audioWebView ?: wv) },
+                            hapticFeedbackEnabled = hapticFeedbackEnabled
                         )
                     }
                 }
@@ -1198,125 +1097,35 @@ fun MainScreen(
                 )
             }
 
-            fullscreenCustomView?.let { customView ->
-                AndroidView(
-                    modifier = Modifier
-                        .zIndex(8f)
-                        .fillMaxSize()
-                        .background(Color.Black),
-                    factory = { ctx ->
-                        object : FrameLayout(ctx) {
-                            private val edgeHelper = com.af.youtube.webview.FullscreenEdgeGestureHelper(
-                                hostView = this,
-                                isEnabled = {
-                                    gestureControlsLatest.value && !isInPipModeLatest.value && !hasOpenOverlayLatest.value
-                                },
-                                onHapticTick = {
-                                    webViewSlots[activeSlotLatest.value]?.performHaptic()
-                                },
-                                onGestureUpdate = { isBrightness, percent ->
-                                    gestureHudIsBrightness = isBrightness
-                                    gestureHudPercent = percent
-                                    gestureHudNonce++
-                                }
-                            )
-
-                            override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-                                return edgeHelper.dispatchTouchEvent(ev) { forwarded ->
-                                    super.dispatchTouchEvent(forwarded)
-                                }
-                            }
-                        }.apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            (customView.parent as? ViewGroup)?.removeView(customView)
-                            addView(customView)
-                        }
-                    },
-                    update = { frameLayout ->
-                        if (customView.parent != frameLayout) {
-                            (customView.parent as? ViewGroup)?.removeView(customView)
-                            frameLayout.removeAllViews()
-                            frameLayout.addView(customView)
-                        }
-                    }
-                )
-            }
-
-            if (isAnyFullscreen && !isInPipMode) {
-                NativePlayerGestureOverlay(
-                    visible = gestureControlsEnabled && gestureHudNonce > 0,
-                    isBrightness = gestureHudIsBrightness,
-                    percent = gestureHudPercent,
-                    triggerNonce = gestureHudNonce,
-                    modifier = Modifier.zIndex(8.5f)
-                )
-            }
-
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isAnyFullscreen && !isInPipMode && uiState.showFullscreenPill,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .zIndex(9f)
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 8.dp)
-            ) {
-                val aspectCd = stringResource(
-                    if (fullscreenExtendedMode) R.string.fullscreen_mode_extended_cd
-                    else R.string.fullscreen_mode_fit_cd
-                )
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = aspectCd
-                        }
-                        .clickable {
-                            lastFullscreenPillInteraction = System.currentTimeMillis()
-                            val newMode = !fullscreenExtendedMode
-                            onToggleFullscreenExtendedMode(newMode)
-                            webViewSlots[uiState.activeSlot]?.setFullscreenExtendedMode(newMode)
-                            webViewSlots[uiState.activeSlot]?.performHaptic()
-                        }
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = Color(0xD90E0E12),
-                        border = BorderStroke(
-                            0.8.dp,
-                            if (fullscreenExtendedMode) semanticColors.shieldGreen.copy(alpha = 0.55f)
-                            else Color.White.copy(alpha = 0.22f)
-                        )
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (fullscreenExtendedMode) Icons.Default.ZoomOutMap else Icons.Default.AspectRatio,
-                                contentDescription = null,
-                                tint = if (fullscreenExtendedMode) semanticColors.shieldGreen else Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(
-                                    if (fullscreenExtendedMode) R.string.fullscreen_mode_extended
-                                    else R.string.fullscreen_mode_fit
-                                ),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White
-                            )
-                        }
-                    }
+            FullscreenVideoOverlay(
+                fullscreenCustomView = fullscreenCustomView,
+                isAnyFullscreen = isAnyFullscreen,
+                isInPipMode = isInPipMode,
+                gestureControlsEnabled = gestureControlsEnabled,
+                isGestureEdgeActive = {
+                    gestureControlsLatest.value && !isInPipModeLatest.value && !hasOpenOverlayLatest.value
+                },
+                onEdgeHapticTick = {
+                    webViewSlots[activeSlotLatest.value]?.performHaptic()
+                },
+                gestureHudIsBrightness = gestureHudIsBrightness,
+                gestureHudPercent = gestureHudPercent,
+                gestureHudNonce = gestureHudNonce,
+                onEdgeGestureUpdate = { isBrightness, percent ->
+                    gestureHudIsBrightness = isBrightness
+                    gestureHudPercent = percent
+                    gestureHudNonce++
+                },
+                showFullscreenPill = uiState.showFullscreenPill,
+                fullscreenExtendedMode = fullscreenExtendedMode,
+                onToggleFullscreenExtendedMode = {
+                    lastFullscreenPillInteraction = System.currentTimeMillis()
+                    val newMode = !fullscreenExtendedMode
+                    onToggleFullscreenExtendedMode(newMode)
+                    webViewSlots[uiState.activeSlot]?.setFullscreenExtendedMode(newMode)
+                    webViewSlots[uiState.activeSlot]?.performHaptic()
                 }
-            }
+            )
 
             if (uiState.showPlaybackOptionsSheet && !isInPipMode) {
                 PlaybackOptionsSheet(

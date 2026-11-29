@@ -356,12 +356,12 @@ fun ShieldDetailsSheet(
                             shape = RoundedCornerShape(50),
                             color = semanticColors.shieldGreen.copy(alpha = 0.14f),
                             border = BorderStroke(0.8.dp, semanticColors.shieldGreen.copy(alpha = 0.38f)),
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 42.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                                 Text(
                                     text = stringResource(R.string.action_update_rules),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = semanticColors.shieldGreen
                                 )
                             }

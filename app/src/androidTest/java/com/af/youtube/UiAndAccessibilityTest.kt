@@ -39,9 +39,12 @@ import com.af.youtube.download.DownloadTaskState
 import com.af.youtube.download.StreamProbeResult
 import com.af.youtube.download.StreamProbeUiState
 import com.af.youtube.download.VideoQualityOption
+import com.af.youtube.playback.SleepTimerOption
 import com.af.youtube.ui.components.ConnectionErrorOverlay
 import com.af.youtube.ui.components.DownloadSheet
 import com.af.youtube.ui.components.InAppMiniplayerBar
+import com.af.youtube.ui.components.InAppMiniplayerThumbnailOverlay
+import com.af.youtube.ui.components.PlaybackOptionsSheet
 import com.af.youtube.ui.components.PrivacyClearDialog
 import com.af.youtube.ui.components.ShieldDetailsSheet
 import com.af.youtube.ui.screens.SettingsScreen
@@ -114,11 +117,13 @@ class UiAndAccessibilityTest {
 
         val expectedSwitches = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 9 else 8
         composeRule.onAllNodes(isToggleable()).assertCountEquals(expectedSwitches)
-        // 4 theme modes + 4 video quality presets
-        composeRule.onAllNodes(isSelectable()).assertCountEquals(8)
+        // 4 theme modes + 4 video quality presets + 8 playback speed chips
+        composeRule.onAllNodes(isSelectable()).assertCountEquals(16)
+        composeRule.onNodeWithText("1.0x").performScrollTo().assertIsSelectable().assertIsSelected()
+        composeRule.onNodeWithText("1.5x").performScrollTo().assertIsSelectable().assertIsNotSelected()
 
         val shieldRow = composeRule.onNodeWithText("Content Shields")
-        shieldRow.assertIsDisplayed().assertIsToggleable().assertIsOn()
+        shieldRow.performScrollTo().assertIsDisplayed().assertIsToggleable().assertIsOn()
         shieldRow.performClick()
         composeRule.waitForIdle()
         assertEquals(false, adBlockState)
@@ -216,10 +221,21 @@ class UiAndAccessibilityTest {
                     onTogglePlayPause = { toggledPlay = true },
                     onDismiss = {}
                 )
+                InAppMiniplayerThumbnailOverlay(
+                    dragKey = "slot0",
+                    offsetX = offsetX,
+                    offsetY = offsetY,
+                    scope = scope,
+                    title = "Deep Focus Session",
+                    bottomCutoutPadding = 58.dp,
+                    onExpand = { expanded = true },
+                    onDismiss = {}
+                )
             }
         }
 
         composeRule.onNodeWithText("Deep Focus Session").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("Expand miniplayer for Deep Focus Session").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Pause miniplayer").performClick()
         composeRule.waitForIdle()
         assertTrue(expanded)
@@ -344,5 +360,45 @@ class UiAndAccessibilityTest {
         composeRule.onNodeWithText("1080p · Full HD").performClick()
         composeRule.waitForIdle()
         assertEquals(1080 to "1080p", chosenVideo)
+    }
+
+    @Test
+    fun playbackOptionsSheet_exposesSelectableSemanticsForSpeedAndSleepTimer() {
+        var selectedSpeed = 1.0f
+        var selectedSleep = SleepTimerOption.OFF
+
+        composeRule.setContent {
+            var speed by remember { mutableStateOf(1.0f) }
+            var sleep by remember { mutableStateOf(SleepTimerOption.OFF) }
+            AFYouTubeTheme(themeMode = AppThemeMode.OLED_DARK) {
+                PlaybackOptionsSheet(
+                    currentSpeed = speed,
+                    currentSleepOption = sleep,
+                    isFullscreenExtended = false,
+                    onSelectSpeed = {
+                        speed = it
+                        selectedSpeed = it
+                    },
+                    onSelectSleepTimer = {
+                        sleep = it
+                        selectedSleep = it
+                    },
+                    onToggleExtendedMode = {},
+                    onEnterPip = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("1.0x").assertIsSelectable().assertIsSelected()
+        composeRule.onNodeWithText("1.5x").assertIsSelectable().assertIsNotSelected().performClick()
+        composeRule.onNodeWithText("Off").assertIsSelectable().assertIsSelected()
+        composeRule.onNodeWithText("30 min").assertIsSelectable().assertIsNotSelected().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1.5f, selectedSpeed)
+        assertEquals(SleepTimerOption.MINUTES_30, selectedSleep)
+        composeRule.onNodeWithText("1.5x").assertIsSelected()
+        composeRule.onNodeWithText("30 min").assertIsSelected()
     }
 }

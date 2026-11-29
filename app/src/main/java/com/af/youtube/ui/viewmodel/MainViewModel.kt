@@ -17,10 +17,8 @@ import com.af.youtube.playback.PlaybackSnapshot
 import com.af.youtube.playback.SleepTimerOption
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -71,22 +69,16 @@ class MainViewModel(
     private var probeJob: Job? = null
 
     val adsBlockedCount: StateFlow<Long> = statsRepository.adsBlockedFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
 
     val trackersBlockedCount: StateFlow<Long> = statsRepository.trackersBlockedFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
 
     val sponsorsSkippedCount: StateFlow<Long> = statsRepository.sponsorsSkippedFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
 
     val sponsorSecondsSaved: StateFlow<Long> = statsRepository.sponsorSecondsSavedFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
 
     val requestsEvaluatedCount: StateFlow<Long> = statsRepository.requestsEvaluatedFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
 
     val recentBlockedRequests: StateFlow<List<BlockedRequest>> = statsRepository.recentBlockedFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val filterListStatuses: StateFlow<List<FilterListStatus>> = filterProvider.statusFlow
 

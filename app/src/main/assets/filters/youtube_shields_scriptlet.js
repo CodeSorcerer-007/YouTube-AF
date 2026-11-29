@@ -91,6 +91,8 @@
         try {
             const root = document.documentElement;
             if (!root) return false;
+            const isDesktop = !!(window.__af_desktop_mode || window.location.hostname === 'www.youtube.com');
+            root.classList.toggle('af-desktop-mode', isDesktop);
             const isShorts = isShortsLocation();
             root.classList.toggle('af-shorts-page', isShorts);
             const pathname = window.location.pathname || '';
@@ -204,7 +206,8 @@
 
             const shieldsKey = window.__af_shields_enabled ? '1' : '0';
             const cosmeticKey = window.__af_cosmetic_enabled ? '1' : '0';
-            const applyKey = themeName + '_' + bgColor + '_' + shieldsKey + '_' + cosmeticKey;
+            const desktopKey = window.__af_desktop_mode ? '1' : '0';
+            const applyKey = themeName + '_' + bgColor + '_' + shieldsKey + '_' + cosmeticKey + '_' + desktopKey;
             if (style.__currentAppliedKey === applyKey) {
                 return;
             }
@@ -253,6 +256,11 @@
             ` : `
                 html[dark] {
                     color-scheme: dark !important;
+                }
+                html[dark] ytm-mobile-topbar-renderer,
+                html[dark] ytm-pivot-bar-renderer,
+                html[dark] #header-bar {
+                    background-color: ${bgColor} !important;
                 }
             `;
 
@@ -390,6 +398,21 @@
                     background-color: ${bgColor} !important;
                 }
                 ${themePaletteCss}
+                html.af-watch-page:not(.af-desktop-mode):not(.af-search-active):not(.af-pip-mode):not(.af-inapp-miniplayer):not(.af-pseudo-fullscreen) ytm-mobile-topbar-renderer:not([mode="search"]),
+                html.af-watch-page:not(.af-desktop-mode):not(.af-search-active):not(.af-pip-mode):not(.af-inapp-miniplayer):not(.af-pseudo-fullscreen) header.mobile-topbar-header:not([data-mode="search"]),
+                html.af-watch-page:not(.af-desktop-mode):not(.af-search-active):not(.af-pip-mode):not(.af-inapp-miniplayer):not(.af-pseudo-fullscreen) #header-bar:not(:has([mode="search"])) {
+                    display: none !important;
+                    height: 0 !important;
+                    min-height: 0 !important;
+                }
+                html.af-watch-page:not(.af-desktop-mode):not(.af-search-active):not(.af-pip-mode):not(.af-inapp-miniplayer):not(.af-pseudo-fullscreen) #player-container-id {
+                    top: 0 !important;
+                }
+                html.af-watch-page:not(.af-desktop-mode):not(.af-search-active):not(.af-pip-mode):not(.af-inapp-miniplayer):not(.af-pseudo-fullscreen) ytm-watch,
+                html.af-watch-page:not(.af-desktop-mode):not(.af-search-active):not(.af-pip-mode):not(.af-inapp-miniplayer):not(.af-pseudo-fullscreen) .page-container {
+                    padding-top: 0 !important;
+                    margin-top: 0 !important;
+                }
                 @media (orientation: portrait) {
                     html:not(.af-shorts-page) body:not(.page-shorts):not(.shorts-carousel) ytm-watch:not(.af-vertical-video) .player-container:not(.af-vertical-video) .player-size,
                     html:not(.af-shorts-page) body:not(.page-shorts):not(.shorts-carousel) ytm-watch:not(.af-vertical-video) #player.player-size {
@@ -1510,23 +1533,6 @@
         }
     }
 
-    function firstTrulyVisibleElement(selector, rootNode, minWidth, minHeight) {
-        const scope = rootNode || document;
-        const list = scope.querySelectorAll(selector);
-        const minW = minWidth || 1;
-        const minH = minHeight || 1;
-        for (let i = 0; i < list.length; i++) {
-            const el = list[i];
-            if (isElementTrulyVisible(el)) {
-                const r = el.getBoundingClientRect();
-                if (r.width >= minW && r.height >= minH) {
-                    return el;
-                }
-            }
-        }
-        return null;
-    }
-
     function findOpenInPageOverlay() {
         try {
             // 1. Mobile/desktop interactive search input overlay (ignore passive/unfocused inline search inputs)
@@ -1727,6 +1733,7 @@
 
     window.__af_open_search = function () {
         try {
+            const root = document.documentElement;
             const existingInput = firstTrulyVisibleElement(
                 'input.yt-searchbox-input, input[name="search_query"], ytm-searchbox input, input.searchbox-input',
                 document, 100, 16
@@ -1745,8 +1752,12 @@
                 'ytd-masthead #search-icon-legacy, ' +
                 'button[aria-label*="Search" i]',
                 document, 20, 20
+            ) || document.querySelector(
+                'ytm-mobile-topbar-renderer button[aria-label*="Search" i], ' +
+                'button.topbar-button-search-button'
             );
             if (btn) {
+                if (root) root.classList.add('af-search-active');
                 btn.click();
                 setTimeout(function () {
                     const inp = firstTrulyVisibleElement(
@@ -1775,7 +1786,11 @@
         const isPlaying = video ? (!video.paused && !video.ended && (isWatchPage || isMiniPlayer)) : false;
         const isFullscreen = isCurrentlyFullscreen();
         const controlsVisible = arePlayerControlsVisible();
-        const hasOpenOverlay = !!findOpenInPageOverlay();
+        const overlayInfo = findOpenInPageOverlay();
+        const hasOpenOverlay = !!overlayInfo;
+        if (document.documentElement) {
+            document.documentElement.classList.toggle('af-search-active', !!(overlayInfo && overlayInfo.kind === 'search'));
+        }
         reportPlayerBounds(isWatchPage, isShortsPage, isFullscreen);
 
         const videoWidth = video ? video.videoWidth : 0;

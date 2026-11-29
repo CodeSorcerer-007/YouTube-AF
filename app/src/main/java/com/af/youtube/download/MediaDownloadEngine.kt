@@ -279,7 +279,7 @@ class MediaDownloadEngine(
             }
             addOption("-f", formatSelector)
             addOption("--merge-output-format", "mp4")
-            addOption("--remux-video", "mp4")
+            addOption("--postprocessor-args", "Merger:-c:a aac")
         } else {
             addOption("-f", "bestaudio/best")
             addOption("-x")

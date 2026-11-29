@@ -74,6 +74,7 @@ import com.af.youtube.download.DownloadMediaType
 import com.af.youtube.download.DownloadTaskState
 import com.af.youtube.download.StreamProbeUiState
 import com.af.youtube.download.VideoQualityOption
+import com.af.youtube.download.VideoQualityPreset
 import com.af.youtube.ui.theme.LocalAFSemanticColors
 import com.af.youtube.ui.theme.TabularNumericStyle
 
@@ -233,7 +234,7 @@ fun DownloadSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 370.dp),
+                        .heightIn(min = 340.dp, max = 380.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 18.dp)
                 ) {
@@ -254,6 +255,25 @@ fun DownloadSheet(
                         }
 
                         when (probeState) {
+                            is StreamProbeUiState.Ready -> {
+                                items(
+                                    items = probeState.result.videoOptions,
+                                    key = { "q_${it.height}" }
+                                ) { option: VideoQualityOption ->
+                                    FormatChoiceCard(
+                                        title = option.label,
+                                        subtitle = option.detailLine,
+                                        trailingLabel = "${option.displayResolution}p",
+                                        highlight = option.displayResolution >= 1080,
+                                        icon = Icons.Default.VideoFile,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onSelectVideoQuality(option.height, "${option.displayResolution}p")
+                                            activeSection = 1
+                                        }
+                                    )
+                                }
+                            }
                             is StreamProbeUiState.Loading, StreamProbeUiState.Idle -> {
                                 item(key = "probe_loading") {
                                     Surface(
@@ -279,6 +299,23 @@ fun DownloadSheet(
                                             )
                                         }
                                     }
+                                }
+                                items(
+                                    items = VideoQualityPreset.entries,
+                                    key = { "preset_${it.height}" }
+                                ) { preset ->
+                                    FormatChoiceCard(
+                                        title = preset.title,
+                                        subtitle = preset.subtitle,
+                                        trailingLabel = "${preset.height}p",
+                                        highlight = preset.isHd,
+                                        icon = Icons.Default.VideoFile,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onSelectVideoQuality(preset.height, "${preset.height}p")
+                                            activeSection = 1
+                                        }
+                                    )
                                 }
                             }
                             is StreamProbeUiState.Error -> {
@@ -318,21 +355,19 @@ fun DownloadSheet(
                                         }
                                     }
                                 }
-                            }
-                            is StreamProbeUiState.Ready -> {
                                 items(
-                                    items = probeState.result.videoOptions,
-                                    key = { "q_${it.height}" }
-                                ) { option: VideoQualityOption ->
+                                    items = VideoQualityPreset.entries,
+                                    key = { "preset_err_${it.height}" }
+                                ) { preset ->
                                     FormatChoiceCard(
-                                        title = option.label,
-                                        subtitle = option.detailLine,
-                                        trailingLabel = "${option.displayResolution}p",
-                                        highlight = option.displayResolution >= 1080,
+                                        title = preset.title,
+                                        subtitle = preset.subtitle,
+                                        trailingLabel = "${preset.height}p",
+                                        highlight = preset.isHd,
                                         icon = Icons.Default.VideoFile,
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onSelectVideoQuality(option.height, "${option.displayResolution}p")
+                                            onSelectVideoQuality(preset.height, "${preset.height}p")
                                             activeSection = 1
                                         }
                                     )
@@ -387,6 +422,7 @@ fun DownloadSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 270.dp)
                             .padding(vertical = 32.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -409,7 +445,7 @@ fun DownloadSheet(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 290.dp),
+                            .heightIn(min = 270.dp, max = 310.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 8.dp)
                     ) {

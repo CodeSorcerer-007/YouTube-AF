@@ -91,6 +91,17 @@ class DownloadFormatSelectorTest {
         assertTrue(sel4k.contains("height=2160"))
         assertTrue(sel4k.contains("bestaudio[acodec^=mp4a]"))
 
+        val autoSelector = DownloadFormatSelector.buildBestMaxQualitySelector()
+        assertTrue(autoSelector.contains("height<=1080"))
+        assertTrue(autoSelector.contains("vcodec^=avc1"))
+        assertTrue(autoSelector.endsWith("/best"))
+
+        assertEquals(4, VideoQualityPreset.entries.size)
+        assertEquals(1080, VideoQualityPreset.FULL_HD_1080.height)
+        assertEquals(720, VideoQualityPreset.HD_720.height)
+        assertEquals(480, VideoQualityPreset.SD_480.height)
+        assertEquals(360, VideoQualityPreset.COMPACT_360.height)
+
         assertEquals(
             "Big Buck Bunny 4K",
             DownloadFormatSelector.sanitizeFileName("  Big: Buck/Bunny? *4K*  ")

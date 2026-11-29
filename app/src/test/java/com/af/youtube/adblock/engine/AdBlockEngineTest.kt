@@ -125,4 +125,15 @@ class AdBlockEngineTest {
         assertEquals(1L, statsRepository.trackersBlockedFlow.value)
         assertEquals(1L, statsRepository.requestsEvaluatedFlow.value)
     }
+
+    @Test
+    fun adAndTrackerSubdomainsOfGoogleApisCanBeBlockedWithoutBlockingPlayerApis() {
+        FilterListParser.parseLine("||imasdk.googleapis.com^")?.let(engine::addRule)
+        FilterListParser.parseLine("||firebaseinstallations.googleapis.com^")?.let(engine::addRule)
+
+        assertTrue(engine.evaluate("https://imasdk.googleapis.com/js/sdkloader/ima3.js", null, false).isBlocked)
+        assertTrue(engine.evaluate("https://firebaseinstallations.googleapis.com/v1/installations", null, false).isBlocked)
+        assertFalse(engine.evaluate("https://youtubei.googleapis.com/youtubei/v1/player", null, false).isBlocked)
+        assertFalse(engine.evaluate("https://fonts.googleapis.com/css2?family=Roboto", null, false).isBlocked)
+    }
 }
