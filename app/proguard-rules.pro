@@ -9,8 +9,16 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
--keepclassmembers class * extends android.webkit.WebViewClient {
-    *;
+# Keep only the specific WebViewClient subclasses used in this app (narrow rule).
+# A broad wildcard `class * extends WebViewClient { *; }` prevents R8 from
+# shrinking bridge methods on our custom clients, so we name them explicitly.
+-keepclassmembers class com.af.youtube.webview.YouTubeWebViewClient {
+    public *;
+    protected *;
+}
+-keepclassmembers class com.af.youtube.webview.YouTubeWebChromeClient {
+    public *;
+    protected *;
 }
 
 # Strip verbose debug/info logs from release builds

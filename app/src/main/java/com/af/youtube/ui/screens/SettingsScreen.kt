@@ -513,7 +513,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = if (downloadsCount > 0) {
-                                stringResource(R.string.setting_downloads_subtitle_count, downloadsCount)
+                                pluralStringResource(R.plurals.setting_downloads_subtitle_count, downloadsCount, downloadsCount)
                             } else {
                                 stringResource(R.string.setting_downloads_subtitle_empty)
                             },

@@ -313,7 +313,15 @@ class MediaDownloadManager(
                     }
                     arr.put(obj)
                 }
-                historyFile.writeText(arr.toString())
+                // Atomic write: write to a temp file first then rename to prevent JSON
+                // truncation if the process is killed mid-write.
+                val tmpFile = historyFile.resolveSibling("${HISTORY_FILE_NAME}.tmp")
+                tmpFile.writeText(arr.toString())
+                if (!tmpFile.renameTo(historyFile)) {
+                    // On some Android versions renameTo may fail across paths; fall back
+                    historyFile.writeText(tmpFile.readText())
+                    tmpFile.delete()
+                }
             }.onFailure { e ->
                 Log.w(TAG, "Failed persisting download history: ${e.message}")
             }

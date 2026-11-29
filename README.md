@@ -8,11 +8,11 @@
 </p>
 
 <p>
-  <a href="https://github.com/CodeSorcerer-007/YouTube-AF/releases/tag/v2.0.2">
-    <img src="https://img.shields.io/badge/Release-v2.0.2-D6193B?style=flat-square&logo=android&logoColor=white" alt="Release v2.0.2" />
+  <a href="https://github.com/CodeSorcerer-007/YouTube-AF/releases/tag/v2.1.0">
+    <img src="https://img.shields.io/badge/Release-v2.1.0-D6193B?style=flat-square&logo=android&logoColor=white" alt="Release v2.1.0" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%E2%80%9315_(API_26%E2%80%9335)-141417?style=flat-square" alt="Android 8.0 to 15" />
-  <img src="https://img.shields.io/badge/Signed_APK-2.15_MB-0B7A3B?style=flat-square" alt="Signed APK 2.15 MB" />
+  <img src="https://img.shields.io/badge/Signed_APK-~192_MB-0B7A3B?style=flat-square" alt="Signed APK ~192 MB (includes yt-dlp)" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-Apache_2.0-2C2C32?style=flat-square" alt="Apache 2.0 License" />
   </a>
@@ -39,10 +39,11 @@
 | --- | --- |
 | **Four-Layer Shields** | Pre-network `DomainTrie` + `$1p`/`$3p` + `$badfilter` interception (`shouldInterceptRequest` &amp; `ServiceWorkerClientCompat`), early CSS injection, scriptlet XHR/Fetch/JSON response pruning, and DOM `MutationObserver` cleanup. |
 | **Background Audio &amp; Media3** | `MediaPlaybackService` (`MediaSessionService` + `SimpleBasePlayer`) with cached thumbnail artwork, scrubbable shade seekbar, `-10s` / `+10s` actions, AudioFocus ducking, `ACTION_AUDIO_BECOMING_NOISY` pause, and screen-off `PARTIAL_WAKE_LOCK`. |
-| **Hardware Picture-in-Picture** | `MainActivity` PiP configuration with `sourceRectHint`, Android 12+ seamless resize, and `RemoteAction` transport buttons (`Play`/`Pause`, `-10s`, `+10s`). |
+| **Hardware Picture-in-Picture** | `PipController` class (extracted from `MainActivity`) manages `sourceRectHint`, Android 12+ seamless resize, `RemoteAction` transport buttons, and de-bounced `setPictureInPictureParams` updates. |
 | **Native OS Entry Points** | Quick Settings tile (`AFQuickTileService`), Launcher App Shortcuts (`Search`, `Resume` with timestamp recovery, `Shields`), Predictive Back (`enableOnBackInvokedCallback`), Adaptive + Monochrome icon, and sanitized `youtu.be` / `youtube.com` / `vnd.youtube://` links. |
 | **Dual-Slot Miniplayer** | Axis-locked swipe-down minimize-to-bar (`InAppMiniplayerBar`), shared fullscreen left-brightness / right-volume edge gestures (`FullscreenEdgeGestureHelper` + `NativePlayerGestureOverlay`), and portrait-to-landscape orientation recovery. |
 | **Material 3 Craft** | `OLED Black` (`#000000`), `Dark`, `Light`, and `System Default` modes with opt-in Dynamic Color, WCAG AA contrast tokens across light and dark polarities, tabular metrics, and verified Compose accessibility roles. |
+| **Multi-Quality Offline Downloads** | `DownloadSheet` (bottom sheet) with per-video format picker: MP4 at all available quality tiers (4K→360p) + MP3 at 128/192/320 kbps, powered by yt-dlp via `yt-dlp-android`, WorkManager resilience, and `MediaStore` export to Gallery/Music. |
 
 ---
 
@@ -71,11 +72,20 @@ app/src/main/java/com/af/youtube/
 ├── playback/PlaybackManager.kt      # PlaybackCommand, PlaybackSessionManager & sleep timer state
 ├── service/                         # MediaPlaybackService (Media3), AFQuickTileService, MediaArtworkCache
 ├── webview/                         # YouTubeWebView, YouTubeWebViewClient, YouTubeWebChromeClient
+├── pip/
+│   └── PipController.kt             # Encapsulates all PiP lifecycle, params, and RemoteAction buttons
+├── download/
+│   ├── DownloadModels.kt            # Data models: DownloadTaskState, DownloadMediaType, AudioQualityPreset, StreamProbeResult
+│   ├── MediaDownloadEngine.kt       # yt-dlp wrapper (format probing, download, merge via FFmpeg)
+│   ├── MediaDownloadWorker.kt       # WorkManager worker with progress updates and NonCancellable cleanup
+│   ├── MediaDownloadManager.kt      # Coordinator; persists download history atomically via temp-file rename
+│   ├── MediaStoreExporter.kt        # Saves finished files to Gallery/Music via MediaStore API
+│   └── DownloadFormatSelector.kt    # Picks best format combination for requested quality and type
 └── ui/
 │   ├── theme/                       # Color.kt, Type.kt, Theme.kt (LocalAFSemanticColors)
 │   ├── viewmodel/MainViewModel.kt   # Unified UI state, dual-slot miniplayer & shield sheet state
 │   ├── screens/                     # MainScreen.kt, SettingsScreen.kt
-│   └── components/                  # LuxuryTopBar, SubtleShieldPill, ShieldDetailsSheet, InAppMiniplayerBar, PlaybackOptionsSheet
+│   └── components/                  # LuxuryTopBar, SubtleShieldPill, ShieldDetailsSheet, InAppMiniplayerBar, PlaybackOptionsSheet, DownloadSheet
 ```
 
 ### Filter Engine Pipeline
@@ -93,11 +103,11 @@ app/src/main/java/com/af/youtube/
 
 ## Build &amp; Verification
 
-### Signed APK Verification (`v2.0.2`)
+### Signed APK Verification (`v2.1.0`)
 
-- **Application ID**: `com.af.youtube` (`versionCode` `4`, `minSdk` `26`, `targetSdk` `35`)
-- **Asset**: `AF-YouTube-v2.0.2.apk` (`2,151,354` bytes, R8 minification &amp; resource shrinking enabled)
-- **SHA-256**: `7663DA8A8E31070AE3FDF6631A1168FEE7ED9609B46DE0BA83B922D07AACAB09`
+- **Application ID**: `com.af.youtube` (`versionCode` `5`, `minSdk` `26`, `targetSdk` `35`)
+- **Asset**: `AF-YouTube-v2.1.0.apk` (≈192 MB universal, includes yt-dlp binary; R8 minification &amp; resource shrinking enabled)
+- **SHA-256**: `d30429360411a0b3d26852ebaf19dfb3ead037e3ee1686c8aee97ef78cbcc63a`
 - **APK Signer SHA-256**: `ff71b01944c2d1a295fd22479566e0b8b17f21b2d009dd964a8599f595365dee`
 
 ### Local Signing Setup
@@ -127,11 +137,11 @@ Equivalent environment variables: `AF_RELEASE_STORE_FILE`, `AF_RELEASE_STORE_PAS
 .\gradlew.bat connectedDebugAndroidTest
 ```
 
-Latest verified suite results (`v2.0.2`):
-- **Unit Tests (`testDebugUnitTest`)**: `35` passed, `0` failed, `0` skipped across `8` test classes.
+Latest verified suite results (`v2.1.0`):
+- **Unit Tests (`testDebugUnitTest`)**: `41` passed, `0` failed, `0` skipped across `10` test classes (includes `MediaDownloadWorkerTest`).
 - **Android Lint (`lintDebug` &amp; `lintVitalRelease`)**: `0` errors.
-- **Instrumented UI &amp; Accessibility (`connectedDebugAndroidTest`)**: `5` passed, `0` failed, `0` skipped on Pixel 3a XL (Android 12).
-- **End-to-End ADB Hardware Suite &amp; Release Smoke Check**: `50/50` checks passed (`0` failed, `0` fatal crashes/ANRs/AF errors) + signed release APK (`v2.0.2`, `versionCode 4`) verified on Pixel 3a XL.
+- **Instrumented UI, Accessibility &amp; AdBlock (`connectedDebugAndroidTest`)**: `6`+ passed, `0` failed, `0` skipped on Pixel 3a XL (Android 12) (includes `ServiceWorkerInterceptionTest`).
+- **End-to-End ADB Hardware Suite &amp; Release Smoke Check**: `50/50` checks passed (`0` failed, `0` fatal crashes/ANRs/AF errors) + signed release APK (`v2.1.0`, `versionCode 5`) verified on Pixel 3a XL.
 
 ---
 

@@ -173,7 +173,10 @@
     <string name="cd_remove_download">Remove entry</string>
     <string name="settings_section_downloads">Downloads &amp; Storage</string>
     <string name="setting_downloads_title">Saved Videos &amp; MP3 Library</string>
-    <string name="setting_downloads_subtitle_count">%1$d downloads recorded · Movies &amp; Music folders</string>
+    <plurals name="setting_downloads_subtitle_count">
+        <item quantity="one">%1$d download recorded · Movies &amp; Music folders</item>
+        <item quantity="other">%1$d downloads recorded · Movies &amp; Music folders</item>
+    </plurals>
     <string name="setting_downloads_subtitle_empty">View active queue and Gallery / Music saves</string>
     <string name="setting_extractor_engine_title">Media Extractor Engine</string>
     <string name="action_view_library">Open</string>
