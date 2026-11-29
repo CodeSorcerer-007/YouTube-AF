@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity(), PlaybackController {
     private var powerManager: PowerManager? = null
     private var activeWebView: YouTubeWebView? = null
     private var mediaControllerFuture: ListenableFuture<MediaController>? = null
+    private var pendingStoragePermissionCallback: (() -> Unit)? = null
 
     private val isPipSupported: Boolean by lazy {
         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
@@ -107,6 +108,33 @@ class MainActivity : ComponentActivity(), PlaybackController {
         ActivityResultContracts.RequestPermission()
     ) { isGranted: Boolean ->
         Log.d("AFPlayback", "POST_NOTIFICATIONS granted=$isGranted")
+    }
+
+    private val requestStoragePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted: Boolean ->
+        val pending = pendingStoragePermissionCallback
+        pendingStoragePermissionCallback = null
+        if (isGranted) {
+            pending?.invoke()
+        }
+    }
+
+    private fun ensureLegacyStoragePermission(onGranted: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            onGranted()
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            onGranted()
+        } else {
+            pendingStoragePermissionCallback = onGranted
+            requestStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -157,9 +185,10 @@ class MainActivity : ComponentActivity(), PlaybackController {
             val isInPipMode by isInPipModeState
 
             val mainViewModel: MainViewModel = viewModel(
-                factory = MainViewModelFactory(filterManager, statsRepo, sessionManager)
+                factory = MainViewModelFactory(filterManager, statsRepo, sessionManager, container.downloadManager)
             )
             val mainUiState by mainViewModel.uiState.collectAsStateWithLifecycle()
+            val downloadTasks by mainViewModel.downloadTasks.collectAsStateWithLifecycle()
 
             var currentScreen by currentScreenState
             var settingsBackProgress by remember { mutableFloatStateOf(0f) }
@@ -258,6 +287,9 @@ class MainActivity : ComponentActivity(), PlaybackController {
                                     onRequestEnterPip = { enterPipMode() },
                                     onWebViewAttached = { wv -> activeWebView = wv },
                                     isMainScreenVisible = (currentScreen == ScreenState.MAIN || isInPipMode),
+                                    onEnsureStoragePermission = { grantedAction ->
+                                        ensureLegacyStoragePermission(grantedAction)
+                                    },
                                     onNavigateToSettings = {
                                         settingsBackProgress = 0f
                                         currentScreen = ScreenState.SETTINGS
@@ -352,7 +384,17 @@ class MainActivity : ComponentActivity(), PlaybackController {
                                         onBackClick = {
                                             settingsBackProgress = 0f
                                             currentScreen = ScreenState.MAIN
-                                        }
+                                        },
+                                        downloadsCount = downloadTasks.size,
+                                        extractorEngineVersion = mainViewModel.getExtractorEngineVersion(),
+                                        isUpdatingEngine = mainUiState.isUpdatingEngine,
+                                        engineUpdateMessage = mainUiState.engineUpdateMessage,
+                                        onOpenDownloadsClick = {
+                                            settingsBackProgress = 0f
+                                            currentScreen = ScreenState.MAIN
+                                            mainViewModel.openDownloadSheet(null)
+                                        },
+                                        onUpdateEngineClick = mainViewModel::updateExtractorEngine
                                     )
                                 }
                             }

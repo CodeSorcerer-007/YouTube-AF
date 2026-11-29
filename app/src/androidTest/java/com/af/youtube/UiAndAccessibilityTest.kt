@@ -32,7 +32,15 @@ import com.af.youtube.adblock.model.BlockedRequest
 import com.af.youtube.adblock.model.ResourceType
 import com.af.youtube.data.AppThemeMode
 import com.af.youtube.data.VideoQualityPreference
+import com.af.youtube.download.AudioQualityPreset
+import com.af.youtube.download.DownloadJobStatus
+import com.af.youtube.download.DownloadMediaType
+import com.af.youtube.download.DownloadTaskState
+import com.af.youtube.download.StreamProbeResult
+import com.af.youtube.download.StreamProbeUiState
+import com.af.youtube.download.VideoQualityOption
 import com.af.youtube.ui.components.ConnectionErrorOverlay
+import com.af.youtube.ui.components.DownloadSheet
 import com.af.youtube.ui.components.InAppMiniplayerBar
 import com.af.youtube.ui.components.PrivacyClearDialog
 import com.af.youtube.ui.components.ShieldDetailsSheet
@@ -257,5 +265,84 @@ class UiAndAccessibilityTest {
         composeRule.onNodeWithText("Clear Selected").performClick()
         composeRule.waitForIdle()
         assertEquals(Triple(true, true, true), confirmedArgs)
+    }
+
+    @Test
+    fun downloadSheet_switchesBetweenVideoQualitiesAndAudioMp3Presets() {
+        var chosenVideo: Pair<Int, String>? = null
+        var chosenAudio: AudioQualityPreset? = null
+
+        val sampleProbe = StreamProbeUiState.Ready(
+            StreamProbeResult(
+                videoUrl = "https://m.youtube.com/watch?v=aqz-KE-bpKQ",
+                videoId = "aqz-KE-bpKQ",
+                title = "Big Buck Bunny 4K",
+                author = "Blender Foundation",
+                durationSeconds = 634,
+                thumbnailUrl = null,
+                videoOptions = listOf(
+                    VideoQualityOption(2160, 60, "MP4", 240_000_000L),
+                    VideoQualityOption(1080, 60, "MP4 · H.264", 68_000_000L),
+                    VideoQualityOption(720, 30, "MP4 · H.264", 35_000_000L)
+                ),
+                engineVersion = "2026.01"
+            )
+        )
+        val sampleTasks = listOf(
+            DownloadTaskState(
+                id = "dl_1",
+                videoUrl = "https://m.youtube.com/watch?v=aqz-KE-bpKQ",
+                title = "Big Buck Bunny 4K",
+                author = "Blender",
+                mediaType = DownloadMediaType.VIDEO_MP4,
+                qualityLabel = "1080p",
+                status = DownloadJobStatus.COMPLETED,
+                progressPercent = 100,
+                fileName = "Big Buck Bunny (1080p).mp4",
+                displayLocation = "Gallery · Movies/AF YouTube",
+                fileSizeBytes = 68_000_000L
+            )
+        )
+
+        composeRule.setContent {
+            AFYouTubeTheme(themeMode = AppThemeMode.OLED_DARK) {
+                DownloadSheet(
+                    canPickMediaFromCurrentPage = true,
+                    targetTitle = "Big Buck Bunny 4K",
+                    targetAuthor = "Blender Foundation",
+                    probeState = sampleProbe,
+                    tasks = sampleTasks,
+                    engineVersion = "2026.01",
+                    isUpdatingEngine = false,
+                    engineUpdateMessage = null,
+                    onRetryProbe = {},
+                    onSelectVideoQuality = { h, label -> chosenVideo = h to label },
+                    onSelectAudioPreset = { preset -> chosenAudio = preset },
+                    onCancelTask = {},
+                    onRetryTask = {},
+                    onOpenTask = {},
+                    onDeleteTask = {},
+                    onClearCompleted = {},
+                    onUpdateEngine = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("2160p · 4K").assertIsDisplayed()
+        composeRule.onNodeWithText("1080p · Full HD").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Audio · MP3").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("320 kbps · Studio MP3").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(AudioQualityPreset.STUDIO_320, chosenAudio)
+
+        composeRule.onNodeWithText("Library (1)").assertIsDisplayed()
+        composeRule.onNodeWithText("Choose Format").performClick()
+        composeRule.onNodeWithText("Video · MP4").performClick()
+        composeRule.onNodeWithText("1080p · Full HD").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1080 to "1080p", chosenVideo)
     }
 }

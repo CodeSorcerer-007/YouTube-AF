@@ -26,6 +26,7 @@ class AFYouTubeApp : Application(), ContainerProvider {
             container.filterListManager.loadAllFilters()
         }
 
+        container.downloadManager.warmUpEngineAsync()
         FilterSyncWorker.schedulePeriodicSync(this)
     }
 

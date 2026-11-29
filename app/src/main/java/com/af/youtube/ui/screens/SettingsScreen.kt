@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircle
@@ -110,7 +111,13 @@ fun SettingsScreen(
     onUpdateFiltersClick: () -> Unit,
     onClearPrivacyData: (clearCookies: Boolean, clearStorage: Boolean, clearCache: Boolean) -> Unit,
     onBackClick: () -> Unit,
-    filterUpdateMessage: String? = null
+    filterUpdateMessage: String? = null,
+    downloadsCount: Int = 0,
+    extractorEngineVersion: String? = null,
+    isUpdatingEngine: Boolean = false,
+    engineUpdateMessage: String? = null,
+    onOpenDownloadsClick: () -> Unit = {},
+    onUpdateEngineClick: () -> Unit = {}
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
     val semanticColors = LocalAFSemanticColors.current
@@ -479,6 +486,123 @@ fun SettingsScreen(
                         accentColor = semanticColors.crimson,
                         onSelect = { onSelectVideoQuality(pref) }
                     )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_section_downloads),
+                icon = Icons.Default.Download
+            )
+
+            SettingsCardContainer {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.setting_downloads_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (downloadsCount > 0) {
+                                stringResource(R.string.setting_downloads_subtitle_count, downloadsCount)
+                            } else {
+                                stringResource(R.string.setting_downloads_subtitle_empty)
+                            },
+                            style = MaterialTheme.typography.bodySmall.merge(TabularNumericStyle),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenDownloadsClick()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = semanticColors.crimson,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_view_library),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+
+                SettingsDivider()
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.setting_extractor_engine_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = extractorEngineVersion?.let {
+                                stringResource(R.string.download_engine_version, it)
+                            } ?: stringResource(R.string.download_engine_hint),
+                            style = MaterialTheme.typography.bodySmall.merge(TabularNumericStyle),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!engineUpdateMessage.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = engineUpdateMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semanticColors.shieldGreen
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    if (isUpdatingEngine) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.2.dp,
+                            color = semanticColors.shieldGreen
+                        )
+                    } else {
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onUpdateEngineClick()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = semanticColors.shieldGreen,
+                                contentColor = if (semanticColors.isDark) Color.Black else Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_update),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
                 }
             }
 

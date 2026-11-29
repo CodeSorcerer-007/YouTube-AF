@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,6 +57,7 @@ fun PlaybackOptionsSheet(
     onSelectSleepTimer: (SleepTimerOption) -> Unit,
     onToggleExtendedMode: () -> Unit,
     onEnterPip: () -> Unit,
+    onOpenDownload: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val semanticColors = LocalAFSemanticColors.current
@@ -216,6 +218,41 @@ fun PlaybackOptionsSheet(
                             maxLines = 1
                         )
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = semanticColors.crimson.copy(alpha = 0.12f),
+                border = BorderStroke(0.8.dp, semanticColors.crimson.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clickable(role = Role.Button) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDismiss()
+                        onOpenDownload()
+                    }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        tint = semanticColors.crimson,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.action_download_media),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = semanticColors.crimson
+                    )
                 }
             }
 

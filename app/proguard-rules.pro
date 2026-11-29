@@ -20,3 +20,19 @@
     public static int d(...);
     public static int i(...);
 }
+
+# Preserve youtubedl-android / FFmpeg wrapper, Commons Compress (ZipUtils reflection), and Jackson models under R8
+-keep class com.yausername.youtubedl_android.** { *; }
+-keep class com.yausername.youtubedl_common.** { *; }
+-keep class com.yausername.ffmpeg.** { *; }
+-keep class com.fasterxml.jackson.** { *; }
+-keep class org.apache.commons.compress.** { *; }
+-keep class org.apache.commons.io.** { *; }
+-dontwarn java.beans.ConstructorProperties
+-dontwarn java.beans.Transient
+-dontwarn org.w3c.dom.bootstrap.DOMImplementationRegistry
+-dontwarn org.apache.commons.compress.**
+-dontwarn org.apache.commons.io.**
+-keepclasseswithmembernames class * {
+    native <methods>;
+}

@@ -90,8 +90,10 @@ import com.af.youtube.adblock.engine.AdBlockEngine
 import com.af.youtube.adblock.stats.AdBlockStatsRepository
 import com.af.youtube.data.AppThemeMode
 import com.af.youtube.data.VideoQualityPreference
+import com.af.youtube.download.DownloadFormatSelector
 import com.af.youtube.playback.SleepTimerOption
 import com.af.youtube.ui.components.ConnectionErrorOverlay
+import com.af.youtube.ui.components.DownloadSheet
 import com.af.youtube.ui.components.InAppMiniplayerBar
 import com.af.youtube.ui.components.InAppMiniplayerThumbnailOverlay
 import com.af.youtube.ui.components.LuxuryTopBar
@@ -140,6 +142,7 @@ fun MainScreen(
     onRequestEnterPip: () -> Unit,
     onWebViewAttached: (YouTubeWebView) -> Unit,
     isMainScreenVisible: Boolean = true,
+    onEnsureStoragePermission: (onGranted: () -> Unit) -> Unit = { it() },
     onNavigateToSettings: () -> Unit
 ) {
     val context = LocalContext.current
@@ -157,6 +160,9 @@ fun MainScreen(
     val sponsorSecondsSaved by viewModel.sponsorSecondsSaved.collectAsStateWithLifecycle()
     val filterListStatuses by viewModel.filterListStatuses.collectAsStateWithLifecycle()
     val playbackSnapshot by viewModel.playbackSnapshot.collectAsStateWithLifecycle()
+    val downloadTasks by viewModel.downloadTasks.collectAsStateWithLifecycle()
+    val probeUiState by viewModel.probeUiState.collectAsStateWithLifecycle()
+    val activeDownloadCount = remember(downloadTasks) { downloadTasks.count { it.status.isActive } }
 
     var fullscreenCustomView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -878,6 +884,7 @@ fun MainScreen(
 
     val interceptBack = isMainScreenVisible && !isInPipMode && (
         isAnyFullscreen ||
+            uiState.showDownloadSheet ||
             uiState.showPlaybackOptionsSheet ||
             uiState.showShieldSheet ||
             uiState.isMiniPlayer ||
@@ -903,11 +910,24 @@ fun MainScreen(
                     exitAllFullscreen(currentWv)
                 }
             }
+            uiState.showDownloadSheet -> viewModel.closeDownloadSheet()
             uiState.showPlaybackOptionsSheet -> viewModel.setPlaybackOptionsSheetVisible(false)
             uiState.showShieldSheet -> viewModel.setShieldSheetVisible(false)
             uiState.isMiniPlayer -> currentWv?.closeMiniPlayer()
             else -> performSmartBack(currentWv, exitAppAtRoot = true)
         }
+    }
+
+    fun openCurrentDownloadSheet() {
+        val fgWv = webViewSlots[uiState.activeSlot]
+        val candidateUrl = fgWv?.url?.takeIf { DownloadFormatSelector.isDownloadableYouTubePage(it) }
+            ?: playbackSnapshot.videoUrl.takeIf { DownloadFormatSelector.isDownloadableYouTubePage(it) }
+        val candidateTitle = playbackSnapshot.title.ifBlank { fgWv?.title.orEmpty() }
+        viewModel.openDownloadSheet(
+            mediaUrl = candidateUrl,
+            fallbackTitle = candidateTitle,
+            fallbackAuthor = playbackSnapshot.author
+        )
     }
 
     val containerBg = if (isAnyFullscreen || isInPipMode) Color.Black else MaterialTheme.colorScheme.background
@@ -928,6 +948,7 @@ fun MainScreen(
                 blockedCount = adsBlockedCount + trackersBlockedCount,
                 playbackSpeed = playbackSpeed,
                 hasSleepTimer = playbackSnapshot.sleepTimerOption != SleepTimerOption.OFF,
+                activeDownloadCount = activeDownloadCount,
                 onBackClick = {
                     performSmartBack(webViewSlots[uiState.activeSlot], exitAppAtRoot = false)
                 },
@@ -941,6 +962,7 @@ fun MainScreen(
                     webViewSlots[uiState.activeSlot]?.openYouTubeSearch()
                 },
                 onMinimizeClick = { minimizeCurrentVideo() },
+                onDownloadClick = { openCurrentDownloadSheet() },
                 onPipClick = onRequestEnterPip,
                 onPlaybackOptionsClick = { viewModel.setPlaybackOptionsSheetVisible(true) },
                 onShieldPillClick = { viewModel.setShieldSheetVisible(true) },
@@ -1314,7 +1336,45 @@ fun MainScreen(
                         webViewSlots[uiState.activeSlot]?.setFullscreenExtendedMode(next)
                     },
                     onEnterPip = onRequestEnterPip,
+                    onOpenDownload = { openCurrentDownloadSheet() },
                     onDismiss = { viewModel.setPlaybackOptionsSheetVisible(false) }
+                )
+            }
+
+            if (uiState.showDownloadSheet && !isInPipMode) {
+                DownloadSheet(
+                    canPickMediaFromCurrentPage = uiState.downloadTargetUrl != null,
+                    targetTitle = uiState.downloadTargetTitle,
+                    targetAuthor = uiState.downloadTargetAuthor,
+                    probeState = probeUiState,
+                    tasks = downloadTasks,
+                    engineVersion = viewModel.getExtractorEngineVersion(),
+                    isUpdatingEngine = uiState.isUpdatingEngine,
+                    engineUpdateMessage = uiState.engineUpdateMessage,
+                    onRetryProbe = viewModel::retryProbe,
+                    onSelectVideoQuality = { height, qualityLabel ->
+                        onEnsureStoragePermission {
+                            viewModel.enqueueVideoDownload(height, qualityLabel)
+                        }
+                    },
+                    onSelectAudioPreset = { preset ->
+                        onEnsureStoragePermission {
+                            viewModel.enqueueAudioMp3Download(preset)
+                        }
+                    },
+                    onCancelTask = viewModel::cancelDownload,
+                    onRetryTask = { task ->
+                        onEnsureStoragePermission {
+                            viewModel.retryDownload(task)
+                        }
+                    },
+                    onOpenTask = { task ->
+                        viewModel.openDownloadedMedia(context, task)
+                    },
+                    onDeleteTask = viewModel::removeDownloadHistory,
+                    onClearCompleted = viewModel::clearCompletedDownloads,
+                    onUpdateEngine = viewModel::updateExtractorEngine,
+                    onDismiss = viewModel::closeDownloadSheet
                 )
             }
 

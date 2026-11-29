@@ -7,6 +7,10 @@
     <!-- Notifications & Media Service -->
     <string name="notification_channel_playback">Background Playback</string>
     <string name="notification_channel_playback_desc">Media controls and background audio playback status</string>
+    <string name="notification_channel_downloads">Downloads</string>
+    <string name="notification_channel_downloads_desc">Active video and MP3 download progress</string>
+    <string name="notification_channel_downloads_done">Completed Downloads</string>
+    <string name="notification_channel_downloads_done_desc">Notifications when saved to Gallery or Music</string>
     <string name="media_rewind_10">Rewind 10s</string>
     <string name="media_forward_10">Forward 10s</string>
     <string name="media_play">Play</string>
@@ -143,4 +147,34 @@
     <string name="privacy_clear_cookies_subtitle">Signs out of your active YouTube session</string>
     <string name="privacy_clear_confirm">Clear Selected</string>
     <string name="action_cancel">Cancel</string>
+
+    <!-- Offline Video & MP3 Downloads -->
+    <string name="cd_download_media">Download video or MP3</string>
+    <string name="action_download_media">Download MP4 / MP3</string>
+    <string name="action_open">Open</string>
+    <string name="download_sheet_title">Save Offline</string>
+    <string name="download_sheet_subtitle">Saved directly to Gallery &amp; Music</string>
+    <string name="download_default_title">YouTube Video</string>
+    <string name="download_tab_formats">Choose Format</string>
+    <string name="download_tab_library_count">Library (%1$d)</string>
+    <string name="download_tab_library_active">Downloading (%1$d)</string>
+    <string name="download_mode_video">Video · MP4</string>
+    <string name="download_mode_mp3">Audio · MP3</string>
+    <string name="download_best_auto_title">Best Available · Auto MP4</string>
+    <string name="download_best_auto_subtitle">Highest clarity + AAC audio in Gallery</string>
+    <string name="download_probing_qualities">Scanning available HD &amp; 4K qualities…</string>
+    <string name="download_probe_failed">Could not inspect stream qualities</string>
+    <string name="download_engine_version">Extractor Engine · %1$s</string>
+    <string name="download_engine_ready">Extractor Engine Ready</string>
+    <string name="download_engine_hint">Keep yt-dlp updated if YouTube changes formats</string>
+    <string name="download_clear_done">Clear Done</string>
+    <string name="download_empty_library">No downloads saved yet.</string>
+    <string name="cd_cancel_download">Cancel download</string>
+    <string name="cd_remove_download">Remove entry</string>
+    <string name="settings_section_downloads">Downloads &amp; Storage</string>
+    <string name="setting_downloads_title">Saved Videos &amp; MP3 Library</string>
+    <string name="setting_downloads_subtitle_count">%1$d downloads recorded · Movies &amp; Music folders</string>
+    <string name="setting_downloads_subtitle_empty">View active queue and Gallery / Music saves</string>
+    <string name="setting_extractor_engine_title">Media Extractor Engine</string>
+    <string name="action_view_library">Open</string>
 </resources>

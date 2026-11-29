@@ -5,6 +5,9 @@ import com.af.youtube.adblock.engine.AdBlockEngine
 import com.af.youtube.adblock.filter.FilterListManager
 import com.af.youtube.adblock.stats.AdBlockStatsRepository
 import com.af.youtube.data.UserPreferencesRepository
+import com.af.youtube.download.MediaDownloadEngine
+import com.af.youtube.download.MediaDownloadManager
+import com.af.youtube.download.MediaStoreExporter
 import com.af.youtube.playback.PlaybackSessionManager
 import com.af.youtube.service.MediaArtworkCache
 import kotlinx.coroutines.CoroutineScope
@@ -33,4 +36,7 @@ class AppContainer(context: Context) {
     val filterListManager = FilterListManager(appContext, adBlockEngine, okHttpClient)
     val artworkCache = MediaArtworkCache(okHttpClient)
     val playbackSessionManager = PlaybackSessionManager()
+    val mediaStoreExporter = MediaStoreExporter(appContext)
+    val downloadEngine = MediaDownloadEngine(appContext, mediaStoreExporter)
+    val downloadManager = MediaDownloadManager(appContext, downloadEngine, mediaStoreExporter)
 }
