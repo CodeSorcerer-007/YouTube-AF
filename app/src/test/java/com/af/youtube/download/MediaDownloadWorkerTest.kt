@@ -38,34 +38,46 @@ class MediaDownloadWorkerTest {
     }
 
     @Test
-    fun `worker returns failure when video_url is missing`() = runBlocking {
-        // Build a worker with no input data (required KEY_VIDEO_URL is absent)
-        val worker = TestListenableWorkerBuilder<MediaDownloadWorker>(context)
-            .setInputData(workDataOf())
+    fun `worker returns failure when job_id or video_url is missing`() = runBlocking {
+        // Missing KEY_JOB_ID
+        val noJobWorker = TestListenableWorkerBuilder<MediaDownloadWorker>(context)
+            .setInputData(workDataOf(
+                MediaDownloadWorker.KEY_VIDEO_URL to "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+            ))
             .build()
+        assertEquals(
+            "Worker must fail fast when job_id is absent",
+            ListenableWorker.Result.failure(),
+            noJobWorker.startWork().get()
+        )
 
-        val result = worker.startWork().get()
+        // Missing KEY_VIDEO_URL
+        val noUrlWorker = TestListenableWorkerBuilder<MediaDownloadWorker>(context)
+            .setInputData(workDataOf(
+                MediaDownloadWorker.KEY_JOB_ID to "dl_test_1"
+            ))
+            .build()
         assertEquals(
             "Worker must fail fast when video_url is absent",
             ListenableWorker.Result.failure(),
-            result
+            noUrlWorker.startWork().get()
         )
     }
 
     @Test
-    fun `worker returns failure when mediaType is unrecognised`() = runBlocking {
+    fun `worker returns failure cleanly when app container is unavailable`() = runBlocking {
         val worker = TestListenableWorkerBuilder<MediaDownloadWorker>(context)
             .setInputData(workDataOf(
+                MediaDownloadWorker.KEY_JOB_ID to "dl_test_2",
                 MediaDownloadWorker.KEY_VIDEO_URL to "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
                 MediaDownloadWorker.KEY_MEDIA_TYPE to "UNSUPPORTED_TYPE"
             ))
             .build()
 
         val result = worker.startWork().get()
-        // Any non-success result is acceptable; the worker must not crash
-        assertNotEquals(
-            "Worker must not succeed on unrecognised mediaType",
-            ListenableWorker.Result.success(),
+        assertEquals(
+            "Worker must return failure cleanly without crashing when ContainerProvider is absent",
+            ListenableWorker.Result.failure(),
             result
         )
     }

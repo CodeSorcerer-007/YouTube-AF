@@ -10,6 +10,9 @@ import com.af.youtube.adblock.stats.AdBlockStatsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -32,6 +35,7 @@ class AdBlockEngine(
 
     private val tokenBucketIndex = ConcurrentHashMap<String, MutableList<AdBlockRule.NetworkRule>>()
     private val universalBlockRules = CopyOnWriteArrayList<AdBlockRule.NetworkRule>()
+    private val removeParamRules = CopyOnWriteArrayList<AdBlockRule.NetworkRule>()
 
     private val _isEnabledFlow = MutableStateFlow(true)
     val isEnabledFlow: StateFlow<Boolean> = _isEnabledFlow.asStateFlow()
@@ -89,6 +93,7 @@ class AdBlockEngine(
         badFilterKeys.clear()
         tokenBucketIndex.clear()
         universalBlockRules.clear()
+        removeParamRules.clear()
         cosmeticManager.clear()
         initDefaultAllowlists()
     }
@@ -128,6 +133,7 @@ class AdBlockEngine(
                     // $removeparam rules only rewrite tracking query params; never cancel entire network requests
                     if (rule.removeParams != null) {
                         blockRules.add(rule)
+                        removeParamRules.add(rule)
                         return
                     }
                     if (rule.isDomainAnchor && rule.domainTarget != null &&
@@ -280,6 +286,56 @@ class AdBlockEngine(
             }
 
             EvaluationResult.ALLOWED
+        }
+    }
+
+    /**
+     * Applies any active `$removeparam` rules to strip tracking query parameters from [url]
+     * without aborting the request.
+     */
+    fun sanitizeUrl(
+        url: String,
+        headers: Map<String, String>? = null,
+        isForMainFrame: Boolean = true,
+        pageOriginHost: String = DEFAULT_ORIGIN_HOST
+    ): String {
+        if (!isEnabled || removeParamRules.isEmpty()) return url
+        val qIdx = url.indexOf('?')
+        if (qIdx == -1) return url
+
+        val host = UrlPatternMatcher.extractDomainFromUrl(url)
+        val effectiveOrigin = extractRefererHost(headers) ?: pageOriginHost.ifBlank { host }
+        val resourceType = ResourceType.inferFromUrlAndHeaders(url, headers, isForMainFrame)
+
+        val paramsToStrip = ruleLock.read {
+            var collected: MutableSet<String>? = null
+            for (rule in removeParamRules) {
+                if (badFilterKeys.contains(rule.raw)) continue
+                val targets = rule.removeParams ?: continue
+                if (matchesRule(rule, url, host, effectiveOrigin, resourceType)) {
+                    (collected ?: HashSet<String>().also { collected = it }).addAll(targets)
+                }
+            }
+            collected
+        } ?: return url
+
+        val parsed = runCatching { URI(url) }.getOrNull() ?: return url
+        val rawQuery = parsed.rawQuery ?: return url
+        val kept = rawQuery.split('&').filter { param ->
+            if (param.isEmpty()) return@filter false
+            val eq = param.indexOf('=')
+            val rawKey = if (eq >= 0) param.substring(0, eq) else param
+            val decodedKey = runCatching {
+                URLDecoder.decode(rawKey, StandardCharsets.UTF_8.name())
+            }.getOrDefault(rawKey)
+            !paramsToStrip.contains(decodedKey)
+        }
+        val base = url.substring(0, qIdx)
+        val fragment = parsed.rawFragment?.let { "#$it" }.orEmpty()
+        return if (kept.isEmpty()) {
+            "$base$fragment"
+        } else {
+            "$base?${kept.joinToString("&")}$fragment"
         }
     }
 

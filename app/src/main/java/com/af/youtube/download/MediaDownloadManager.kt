@@ -8,29 +8,38 @@ import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.WorkQuery
 import com.af.youtube.download.db.DownloadDatabase
 import com.af.youtube.download.db.DownloadEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import java.io.File
 import java.util.UUID
 
 /**
  * Coordinates queued and completed downloads, WorkManager lifecycle, engine initialization,
  * and persistent download history across restarts using Room database.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class MediaDownloadManager(
     context: Context,
     private val engine: MediaDownloadEngine,
     private val mediaStoreExporter: MediaStoreExporter
 ) {
     private val appContext = context.applicationContext
+    // Single-threaded DB dispatcher preserves strict FIFO ordering for progress/completion writes.
+    private val dbDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val dbScope = CoroutineScope(SupervisorJob() + dbDispatcher)
     private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val database = DownloadDatabase.getInstance(appContext)
     private val downloadDao = database.downloadDao()
@@ -45,9 +54,14 @@ class MediaDownloadManager(
         )
 
     init {
-        // Clean up interrupted downloads from previous session
-        managerScope.launch {
-            downloadDao.markActiveDownloadsCancelled()
+        dbScope.launch {
+            migrateLegacyJsonHistoryIfPresent()
+            val activeWorkIds = queryActiveWorkJobIds()
+            if (activeWorkIds.isEmpty()) {
+                downloadDao.markActiveDownloadsCancelled()
+            } else {
+                downloadDao.markActiveDownloadsCancelledExcept(activeWorkIds)
+            }
             downloadDao.trimToLimit(MAX_HISTORY_ITEMS)
         }
     }
@@ -133,7 +147,7 @@ class MediaDownloadManager(
         )
 
         // Persist to Room database
-        managerScope.launch {
+        dbScope.launch {
             downloadDao.upsertDownload(DownloadEntity.fromTaskState(initialState))
             downloadDao.trimToLimit(MAX_HISTORY_ITEMS)
         }
@@ -186,13 +200,13 @@ class MediaDownloadManager(
     }
 
     fun removeHistoryEntry(jobId: String) {
-        managerScope.launch {
+        dbScope.launch {
             downloadDao.deleteDownload(jobId)
         }
     }
 
     fun clearCompletedHistory() {
-        managerScope.launch {
+        dbScope.launch {
             downloadDao.deleteCompletedDownloads()
         }
     }
@@ -218,7 +232,7 @@ class MediaDownloadManager(
         etaSeconds: Long,
         detail: String
     ) {
-        managerScope.launch {
+        dbScope.launch {
             downloadDao.updateProgress(
                 id = id,
                 status = status.name,
@@ -230,7 +244,7 @@ class MediaDownloadManager(
     }
 
     internal fun markCompleted(id: String, exported: ExportedMediaResult) {
-        managerScope.launch {
+        dbScope.launch {
             downloadDao.markCompleted(
                 id = id,
                 statusDetail = "Saved to ${exported.displayLocation}",
@@ -243,19 +257,90 @@ class MediaDownloadManager(
     }
 
     internal fun markFailed(id: String, errorMessage: String) {
-        managerScope.launch {
+        dbScope.launch {
             downloadDao.markFailed(id, errorMessage)
         }
     }
 
     internal fun markCancelled(id: String) {
-        managerScope.launch {
+        dbScope.launch {
             downloadDao.markCancelled(id)
+        }
+    }
+
+    private fun queryActiveWorkJobIds(): List<String> {
+        return runCatching {
+            WorkManager.getInstance(appContext)
+                .getWorkInfos(
+                    WorkQuery.fromStates(
+                        WorkInfo.State.RUNNING,
+                        WorkInfo.State.ENQUEUED,
+                        WorkInfo.State.BLOCKED
+                    )
+                )
+                .get()
+                .mapNotNull { info ->
+                    info.tags.firstOrNull { it.startsWith(WORK_TAG_PREFIX) }?.removePrefix(WORK_TAG_PREFIX)
+                }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun migrateLegacyJsonHistoryIfPresent() {
+        val legacyFile = File(appContext.filesDir, LEGACY_HISTORY_FILE_NAME)
+        if (!legacyFile.exists() || legacyFile.length() == 0L) return
+        runCatching {
+            val arr = JSONArray(legacyFile.readText())
+            val entities = ArrayList<DownloadEntity>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optString("id")
+                val videoUrl = o.optString("videoUrl")
+                if (id.isBlank() || videoUrl.isBlank()) continue
+                val rawStatus = runCatching {
+                    DownloadJobStatus.valueOf(o.optString("status"))
+                }.getOrDefault(DownloadJobStatus.FAILED)
+                val normalizedStatus = if (rawStatus.isActive) DownloadJobStatus.CANCELLED else rawStatus
+                val detail = if (rawStatus.isActive) "Interrupted on restart" else o.optString("statusDetail")
+                entities.add(
+                    DownloadEntity(
+                        id = id,
+                        videoUrl = videoUrl,
+                        title = o.optString("title").ifBlank { "YouTube Video" },
+                        author = o.optString("author"),
+                        mediaType = runCatching {
+                            DownloadMediaType.valueOf(o.optString("mediaType"))
+                        }.getOrDefault(DownloadMediaType.VIDEO_MP4).name,
+                        qualityLabel = o.optString("qualityLabel"),
+                        targetHeight = o.optInt("targetHeight", 0),
+                        audioKbps = o.optInt("audioKbps", 320),
+                        status = normalizedStatus.name,
+                        progressPercent = o.optInt("progressPercent", 0),
+                        etaSeconds = -1L,
+                        statusDetail = detail,
+                        outputUriString = o.optString("outputUriString").ifBlank { null },
+                        fileName = o.optString("fileName").ifBlank { null },
+                        displayLocation = o.optString("displayLocation").ifBlank { null },
+                        fileSizeBytes = o.optLong("fileSizeBytes", 0L),
+                        errorMessage = o.optString("errorMessage").ifBlank { null },
+                        createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis())
+                    )
+                )
+            }
+            if (entities.isNotEmpty()) {
+                downloadDao.upsertDownloads(entities)
+            }
+            val backupFile = File(appContext.filesDir, "$LEGACY_HISTORY_FILE_NAME.migrated")
+            if (!legacyFile.renameTo(backupFile)) {
+                legacyFile.delete()
+            }
+        }.onFailure { e ->
+            Log.w(TAG, "Legacy JSON download history migration skipped: ${e.message}")
         }
     }
 
     companion object {
         private const val TAG = "AFDownloadManager"
+        private const val LEGACY_HISTORY_FILE_NAME = "af_downloads_history.json"
         private const val WORK_TAG_PREFIX = "af_dl_tag_"
         private const val WORK_NAME_PREFIX = "af_dl_work_"
         private const val MAX_HISTORY_ITEMS = 40

@@ -102,6 +102,16 @@ class AdBlockEngineTest {
 
         FilterListParser.parseLine("||youtube.com/watch^\$removeparam=si")?.let(engine::addRule)
         assertFalse(engine.evaluate("https://m.youtube.com/watch?v=123&si=abc", null, false).isBlocked)
+        assertEquals(
+            "https://m.youtube.com/watch?v=123",
+            engine.sanitizeUrl("https://m.youtube.com/watch?v=123&si=abc")
+        )
+
+        FilterListParser.parseLine("||youtube.com/watch^\$removeparam=si,badfilter")?.let(engine::addRule)
+        assertEquals(
+            "https://m.youtube.com/watch?v=123&si=abc",
+            engine.sanitizeUrl("https://m.youtube.com/watch?v=123&si=abc")
+        )
     }
 
     @Test

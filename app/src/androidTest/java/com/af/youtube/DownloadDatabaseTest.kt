@@ -299,4 +299,27 @@ class DownloadDatabaseTest {
         val afterTrim = downloadDao.getAllDownloads()
         assertEquals("Should have 5 downloads after trim", 5, afterTrim.size)
     }
+
+    @Test
+    fun testMarkActiveDownloadsCancelledIncludesFetchingAndProcessing() = runBlocking {
+        val rows = listOf(
+            DownloadEntity("q1", "https://m.youtube.com/watch?v=q1", "Q", "A", "VIDEO_MP4", "720p", 720, 0, "QUEUED", 0, statusDetail = "Queued"),
+            DownloadEntity("f1", "https://m.youtube.com/watch?v=f1", "F", "A", "VIDEO_MP4", "720p", 720, 0, "FETCHING", 5, statusDetail = "Fetching"),
+            DownloadEntity("d1", "https://m.youtube.com/watch?v=d1", "D", "A", "VIDEO_MP4", "720p", 720, 0, "DOWNLOADING", 45, statusDetail = "Downloading"),
+            DownloadEntity("p1", "https://m.youtube.com/watch?v=p1", "P", "A", "VIDEO_MP4", "720p", 720, 0, "PROCESSING", 100, statusDetail = "Muxing"),
+            DownloadEntity("c1", "https://m.youtube.com/watch?v=c1", "C", "A", "VIDEO_MP4", "720p", 720, 0, "COMPLETED", 100, statusDetail = "Done")
+        )
+        downloadDao.upsertDownloads(rows)
+        downloadDao.markActiveDownloadsCancelled()
+
+        assertEquals("CANCELLED", downloadDao.getDownloadById("q1")?.status)
+        assertEquals("CANCELLED", downloadDao.getDownloadById("f1")?.status)
+        assertEquals("CANCELLED", downloadDao.getDownloadById("d1")?.status)
+        assertEquals("CANCELLED", downloadDao.getDownloadById("p1")?.status)
+        assertEquals("COMPLETED", downloadDao.getDownloadById("c1")?.status)
+
+        // Late progress update must not overwrite completed row
+        downloadDao.updateProgress("c1", "PROCESSING", 99, 1L, "Stale update")
+        assertEquals("COMPLETED", downloadDao.getDownloadById("c1")?.status)
+    }
 }

@@ -33,15 +33,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         
       - name: Setup Keystore
+        id: keystore_setup
         env:
           ENCODED_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$ENCODED_KEYSTORE" ]; then
             echo "Decoding production keystore from secrets..."
             echo "$ENCODED_KEYSTORE" | base64 -d > afyoutube-release.keystore
+            echo "HAS_PROD_KEYSTORE=true" >> $GITHUB_OUTPUT
           else
             echo "Notice: No production keystore secret configured; generating self-signed release keystore for CI..."
             keytool -genkeypair -v -keystore afyoutube-release.keystore -alias afyoutube -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=AF YouTube, OU=CI, O=OpenSource, L=Global, S=Global, C=US"
+            echo "HAS_PROD_KEYSTORE=false" >> $GITHUB_OUTPUT
           fi
           
       - name: Build Release APKs
@@ -84,6 +87,7 @@ jobs:
           fi
         
       - name: Create GitHub Release
+        if: steps.keystore_setup.outputs.HAS_PROD_KEYSTORE == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version_info.outputs.TAG_NAME }}
@@ -92,7 +96,7 @@ jobs:
             app/build/outputs/apk/release/*.sha256
             app/build/outputs/apk/release/SHA256SUMS.txt
           body: |
-            ## A/F YouTube v${{ steps.version_info.outputs.VERSION }} — 10/10 Reference Release
+            ## A/F YouTube v${{ steps.version_info.outputs.VERSION }}
             
             ### Architecture Splits (Recommended)
             - **arm64-v8a**: `app-arm64-v8a-release.apk` (Recommended for modern smartphones, 64-bit ARM)

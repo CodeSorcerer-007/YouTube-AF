@@ -93,10 +93,20 @@ class YouTubeWebViewClient(
 
         val host = uri.host?.lowercase(Locale.ROOT) ?: ""
         if (YouTubeUrlSanitizer.isPermittedWebViewHost(host)) {
-            if (engine.isEnabled && request.isForMainFrame && YouTubeUrlSanitizer.hasTrackingParams(uri)) {
-                val cleaned = YouTubeUrlSanitizer.stripTrackingParams(uri)
-                if (cleaned != urlString) {
-                    view?.post { view.loadUrl(cleaned) }
+            if (engine.isEnabled && request.isForMainFrame) {
+                val baseCleaned = if (YouTubeUrlSanitizer.hasTrackingParams(uri)) {
+                    YouTubeUrlSanitizer.stripTrackingParams(uri)
+                } else {
+                    urlString
+                }
+                val ruleCleaned = engine.sanitizeUrl(
+                    url = baseCleaned,
+                    headers = request.requestHeaders,
+                    isForMainFrame = true,
+                    pageOriginHost = lastCommittedHost
+                )
+                if (ruleCleaned != urlString) {
+                    view?.post { view.loadUrl(ruleCleaned) }
                     return true
                 }
             }

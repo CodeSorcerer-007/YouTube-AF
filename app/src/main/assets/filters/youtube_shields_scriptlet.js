@@ -1181,7 +1181,7 @@
                 for (let i = 0; i < els.length; i++) {
                     const el = els[i];
                     const tag = el.tagName ? el.tagName.toLowerCase() : '';
-                    if (tag === 'tp-yt-paper-dialog' || el.classList.contains('opened')) {
+                    if (tag === 'tp-yt-paper-dialog' || tag === 'yt-playability-error-supported-renderers' || el.classList.contains('opened')) {
                         const text = el.innerText || '';
                         const hasEnforcementChild = !!el.querySelector('ytd-enforcement-message-view-model');
                         if (!hasEnforcementChild && !text.includes('Ad blocker') && !text.includes('Terms of Service') && !text.includes('ad format')) {

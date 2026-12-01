@@ -1,115 +1,90 @@
 package com.af.youtube
 
-import android.webkit.WebResourceRequest
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.af.youtube.adblock.engine.AdBlockEngine
 import com.af.youtube.adblock.filter.FilterListManager
-import com.af.youtube.adblock.model.ResourceType
-import io.mockk.every
-import io.mockk.mockk
+import com.af.youtube.adblock.filter.FilterListParser
+import com.af.youtube.adblock.model.BlockCategory
+import com.af.youtube.adblock.stats.AdBlockStatsRepository
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Integration test for AdBlockEngine coordination with FilterListManager.
- * Tests the full pipeline: Filter loading → Rule parsing → Request evaluation → Blocking decision.
+ * Integration test for [AdBlockEngine] coordination with [FilterListManager].
+ * Tests the full pipeline: bundled filter loading -> rule parsing -> request evaluation -> stats recording.
  */
 @RunWith(AndroidJUnit4::class)
 class AdBlockIntegrationTest {
 
-    private lateinit var filterManager: FilterListManager
+    private lateinit var statsRepository: AdBlockStatsRepository
     private lateinit var adBlockEngine: AdBlockEngine
+    private lateinit var filterManager: FilterListManager
 
     @Before
     fun setup() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<AFYouTubeApp>()
-        
-        filterManager = FilterListManager(context)
-        
-        // Load bundled filters (no network request)
-        filterManager.ensureBundledFiltersLoadedAsync().join()
-        
-        adBlockEngine = AdBlockEngine(context, filterManager)
+        statsRepository = AdBlockStatsRepository()
+        adBlockEngine = AdBlockEngine(statsRepository)
+        filterManager = FilterListManager(context, adBlockEngine)
+        filterManager.loadAllFilters()
     }
 
     @Test
     fun testEngineInitialization() {
-        assertNotNull("AdBlockEngine should be initialized", adBlockEngine)
-        assertTrue(
-            "AdBlockEngine should have loaded rules",
-            adBlockEngine.getTotalRuleCount() > 0
-        )
+        val statuses = filterManager.statusFlow.value
+        assertTrue("Bundled filter lists should be loaded", statuses.isNotEmpty())
+        assertTrue("Bundled rule count should be positive", statuses.sumOf { it.ruleCount } > 0)
     }
 
     @Test
     fun testKnownAdUrlBlocking() {
-        // Test known ad domains from EasyList
         val adUrls = listOf(
             "https://googleads.g.doubleclick.net/pagead/id",
             "https://static.doubleclick.net/instream/ad_status.js",
-            "https://www.youtube.com/api/stats/ads",
+            "https://www.youtube.com/api/stats/ads?adformat=1",
             "https://www.youtube.com/pagead/conversion/"
         )
 
         for (url in adUrls) {
-            val request = mockk<WebResourceRequest>()
-            every { request.url.toString() } returns url
-            every { request.url.host } returns extractHost(url)
-            every { request.url.scheme } returns "https"
-            every { request.isForMainFrame } returns false
-
-            val shouldBlock = adBlockEngine.shouldBlockRequest(
-                request = request,
-                resourceType = ResourceType.SCRIPT,
-                isThirdParty = true
+            val result = adBlockEngine.evaluate(
+                url = url,
+                headers = null,
+                isForMainFrame = false,
+                pageOriginHost = "m.youtube.com"
             )
-
-            assertTrue(
-                "Known ad URL should be blocked: $url",
-                shouldBlock
-            )
+            assertTrue("Known ad URL should be blocked: $url", result.isBlocked)
         }
     }
 
     @Test
     fun testLegitimateUrlAllowed() {
-        // Test legitimate YouTube resources that should NOT be blocked
         val legitimateUrls = listOf(
-            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://rr1---sn-4g5e6nsz.googlevideo.com/videoplayback?expire=1&id=test",
             "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
             "https://www.gstatic.com/youtube/img/branding/youtubelogo/svg/youtubelogo.svg",
-            "https://fonts.googleapis.com/css2?family=Roboto"
+            "https://fonts.googleapis.com/css2?family=Roboto",
+            "https://sponsor.ajay.app/api/skipSegments?videoID=dQw4w9WgXcQ"
         )
 
         for (url in legitimateUrls) {
-            val request = mockk<WebResourceRequest>()
-            every { request.url.toString() } returns url
-            every { request.url.host } returns extractHost(url)
-            every { request.url.scheme } returns "https"
-            every { request.isForMainFrame } returns false
-
-            val shouldBlock = adBlockEngine.shouldBlockRequest(
-                request = request,
-                resourceType = ResourceType.IMAGE,
-                isThirdParty = false
+            val result = adBlockEngine.evaluate(
+                url = url,
+                headers = null,
+                isForMainFrame = false,
+                pageOriginHost = "m.youtube.com"
             )
-
-            assertFalse(
-                "Legitimate URL should NOT be blocked: $url",
-                shouldBlock
-            )
+            assertFalse("Legitimate URL should NOT be blocked: $url", result.isBlocked)
         }
     }
 
     @Test
     fun testTrackerBlocking() {
-        // Test known tracking domains from EasyPrivacy
         val trackerUrls = listOf(
             "https://www.google-analytics.com/analytics.js",
             "https://stats.g.doubleclick.net/j/collect",
@@ -117,80 +92,56 @@ class AdBlockIntegrationTest {
         )
 
         for (url in trackerUrls) {
-            val request = mockk<WebResourceRequest>()
-            every { request.url.toString() } returns url
-            every { request.url.host } returns extractHost(url)
-            every { request.url.scheme } returns "https"
-            every { request.isForMainFrame } returns false
-
-            val shouldBlock = adBlockEngine.shouldBlockRequest(
-                request = request,
-                resourceType = ResourceType.SCRIPT,
-                isThirdParty = true
+            val result = adBlockEngine.evaluate(
+                url = url,
+                headers = null,
+                isForMainFrame = false,
+                pageOriginHost = "m.youtube.com"
             )
-
-            assertTrue(
-                "Tracker URL should be blocked: $url",
-                shouldBlock
-            )
+            assertTrue("Tracker URL should be blocked: $url", result.isBlocked)
         }
+        assertTrue(
+            "Blocked telemetry should increment stats",
+            statsRepository.adsBlockedFlow.value + statsRepository.trackersBlockedFlow.value > 0L
+        )
     }
 
     @Test
     fun testExceptionRuleHandling() {
-        // Test that exception rules (@@) properly allow blocked domains
-        // This requires the filter list to have matching exception rules
-        
-        val statsCount = adBlockEngine.getTotalBlockedCount()
-        assertNotNull("Stats should be available", statsCount)
-        assertTrue("Stats count should be non-negative", statsCount >= 0)
+        FilterListParser.parseLine("||allowed.example.com^")?.let(adBlockEngine::addRule)
+        assertTrue(
+            adBlockEngine.evaluate("https://allowed.example.com/script.js", null, false).isBlocked
+        )
+
+        FilterListParser.parseLine("@@||allowed.example.com^")?.let(adBlockEngine::addRule)
+        assertFalse(
+            adBlockEngine.evaluate("https://allowed.example.com/script.js", null, false).isBlocked
+        )
     }
 
     @Test
     fun testThirdPartyBlocking() {
-        // Test third-party resource blocking
-        val thirdPartyUrl = "https://doubleclick.net/ads.js"
-        val request = mockk<WebResourceRequest>()
-        every { request.url.toString() } returns thirdPartyUrl
-        every { request.url.host } returns "doubleclick.net"
-        every { request.url.scheme } returns "https"
-        every { request.isForMainFrame } returns false
+        FilterListParser.parseLine("||thirdparty-ad.example.com^\$3p")?.let(adBlockEngine::addRule)
 
-        val shouldBlock = adBlockEngine.shouldBlockRequest(
-            request = request,
-            resourceType = ResourceType.SCRIPT,
-            isThirdParty = true
+        val blocked = adBlockEngine.evaluate(
+            url = "https://thirdparty-ad.example.com/ads.js",
+            headers = mapOf("Referer" to "https://m.youtube.com/watch?v=123"),
+            isForMainFrame = false,
+            pageOriginHost = "m.youtube.com"
         )
-
-        assertTrue(
-            "Third-party ad script should be blocked",
-            shouldBlock
-        )
+        assertTrue("Third-party ad script should be blocked", blocked.isBlocked)
+        assertEquals(BlockCategory.MALICIOUS_SCRIPT, blocked.category)
     }
 
     @Test
     fun testFirstPartyAllowed() {
-        // Test first-party resources are allowed by default
         val firstPartyUrl = "https://www.youtube.com/s/player/abc123/player_ias.vflset/en_US/base.js"
-        val request = mockk<WebResourceRequest>()
-        every { request.url.toString() } returns firstPartyUrl
-        every { request.url.host } returns "www.youtube.com"
-        every { request.url.scheme } returns "https"
-        every { request.isForMainFrame } returns false
-
-        val shouldBlock = adBlockEngine.shouldBlockRequest(
-            request = request,
-            resourceType = ResourceType.SCRIPT,
-            isThirdParty = false
+        val result = adBlockEngine.evaluate(
+            url = firstPartyUrl,
+            headers = mapOf("Referer" to "https://www.youtube.com/watch?v=123"),
+            isForMainFrame = false,
+            pageOriginHost = "www.youtube.com"
         )
-
-        assertFalse(
-            "First-party YouTube script should NOT be blocked",
-            shouldBlock
-        )
-    }
-
-    private fun extractHost(url: String): String {
-        return url.substringAfter("://").substringBefore("/")
+        assertFalse("First-party YouTube player script should NOT be blocked", result.isBlocked)
     }
 }

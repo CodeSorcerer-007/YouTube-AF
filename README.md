@@ -6,12 +6,12 @@
 
 <p>
   <strong>Privacy-first Android client for YouTube.</strong><br />
-  Four-layer on-device ad filtering, Jetpack Media3 background audio, hardware Picture-in-Picture, and Material 3 OLED &amp; Light interfaces in a 53.89 MB arm64-v8a APK (with per-ABI splits from 47.54 MB).
+  Four-layer on-device ad filtering, Jetpack Media3 background audio, hardware Picture-in-Picture, and Material 3 OLED &amp; Light interfaces in a 54.04 MB arm64-v8a APK (with per-ABI splits from 47.69 MB).
 </p>
 
 <p>
-  <a href="https://github.com/CodeSorcerer-007/YouTube-AF/releases/tag/v2.3.0">
-    <img src="https://img.shields.io/badge/Release-v2.3.0-D6193B?style=flat-square&logo=android&logoColor=white" alt="Release v2.3.0" />
+  <a href="https://github.com/CodeSorcerer-007/YouTube-AF/releases/tag/v2.3.1">
+    <img src="https://img.shields.io/badge/Release-v2.3.1-D6193B?style=flat-square&logo=android&logoColor=white" alt="Release v2.3.1" />
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%E2%80%9315_(API_26%E2%80%9335)-141417?style=flat-square" alt="Android 8.0 to 15" />
   <img src="https://img.shields.io/badge/CI/CD-GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white" alt="CI/CD GitHub Actions" />
@@ -23,7 +23,6 @@
 <p>
   <a href="https://github.com/CodeSorcerer-007/YouTube-AF/releases/latest">Download APK</a> &middot;
   <a href="docs/ARCHITECTURE.md">Architecture</a> &middot;
-  <a href="TESTING_STATUS.md">Device Testing</a> &middot;
   <a href="CONTRIBUTING.md">Contributing</a> &middot;
   <a href="#build--verification">Build &amp; Tests</a> &middot;
   <a href="docs/ACCESSIBILITY.md">Accessibility</a>
@@ -83,12 +82,12 @@ app/src/main/java/com/af/youtube/
 ├── pip/
 │   └── PipController.kt             # Encapsulates all PiP lifecycle, params, and RemoteAction buttons
 ├── download/
-│   ├── DownloadModels.kt            # Data models: DownloadTaskState, DownloadMediaType, AudioQualityPreset, StreamProbeResult
-│   ├── MediaDownloadEngine.kt       # yt-dlp wrapper (format probing, download, merge via FFmpeg)
+│   ├── DownloadModels.kt            # Data models: DownloadTaskState, DownloadMediaType, VideoQualityPreset, AudioQualityPreset, StreamProbeResult
+│   ├── MediaDownloadEngine.kt       # yt-dlp wrapper (format probing, download, AAC merge via FFmpeg)
 │   ├── MediaDownloadWorker.kt       # WorkManager worker with progress updates and NonCancellable cleanup
-│   ├── MediaDownloadManager.kt      # Coordinator; persists download history atomically via temp-file rename
+│   ├── MediaDownloadManager.kt      # Serialized Room coordinator, legacy JSON migration, and WorkManager tracking
 │   ├── MediaStoreExporter.kt        # Saves finished files to Gallery/Music via MediaStore API
-│   └── DownloadFormatSelector.kt    # Picks best format combination for requested quality and type
+│   └── db/                          # Room persistence (DownloadDatabase, DownloadEntity, DownloadDao)
 └── ui/
 │   ├── theme/                       # Color.kt, Type.kt, Theme.kt (LocalAFSemanticColors)
 │   ├── viewmodel/MainViewModel.kt   # Unified UI state, dual-slot miniplayer & shield sheet state
@@ -99,7 +98,7 @@ app/src/main/java/com/af/youtube/
 ### Filter Engine Pipeline
 
 - **Network Stage (`AdBlockEngine`)**: Evaluates WebView resource requests and Service Worker fetches before network dispatch using a reversed-domain `DomainTrie`, token-bucket rule indexing, boundary-safe `DomainMatcher`, exception rules (`@@`), `$badfilter` overrides, and `$removeparam` tracking query sanitization (`?si=`, `?pp=`).
-- **Bundled + Optional Sync (`FilterListManager`)**: Ships offline with `easylist_youtube.txt` (`110` active rules), `easyprivacy_trackers.txt` (`13` active rules), and `youtube_shields_scriptlet.js` (`123` bundled network rules total), plus optional unmetered conditional `ETag` / `If-Modified-Since` updates via `FilterSyncWorker`.
+- **Bundled + Optional Sync (`FilterListManager`)**: Ships offline with `easylist_youtube.txt` (`108` active rules), `easyprivacy_trackers.txt` (`13` active rules), and `youtube_shields_scriptlet.js` (`121` bundled network rules total), plus optional unmetered conditional `ETag` / `If-Modified-Since` updates via `FilterSyncWorker`.
 - **Cosmetic &amp; SponsorBlock Stage (`YouTubeWebView` + Scriptlet)**: Injects cosmetic CSS on `onPageStarted`, scrubs ad keys from player JSON/XHR/Fetch responses, fast-forwards ad breaks, cleans dynamic DOM promos via `MutationObserver`, and skips SponsorBlock segments when enabled.
 
 ### Technical Scope &amp; Limitations
@@ -114,19 +113,19 @@ app/src/main/java/com/af/youtube/
 
 ### Dependencies & Toolchain
 
-**Latest Stable Versions** (v2.3.0):
+**Pinned Toolchain & Libraries** (`v2.3.1`):
 - **Kotlin**: 2.0.21
 - **Gradle**: 9.7.1
-- **Android Gradle Plugin**: 8.7.3
+- **Android Gradle Plugin**: 8.7.2
 - **Compose BOM**: 2024.11.00
-- **AndroidX Core**: 1.19.1
-- **Lifecycle**: 2.11.1
-- **Media3**: 1.11.1
-- **WorkManager**: 2.12.0
+- **AndroidX Core**: 1.15.0
+- **Lifecycle**: 2.8.7
+- **Media3**: 1.5.1
+- **WorkManager**: 2.10.0
 - **Room**: 2.6.1
-- **Coroutines**: 1.10.2
+- **Coroutines**: 1.9.0
 
-All dependencies pinned to exact versions; zero Lint warnings for outdated libraries.
+All dependencies are pinned to explicit versions in `app/build.gradle.kts` (`compileSdk 35`, `targetSdk 35`, `minSdk 26`).
 
 ### ProGuard Configuration
 
@@ -137,11 +136,11 @@ Release builds use R8 with [documented ProGuard rules](app/proguard-rules.pro) t
 - Maintain reflection-critical classes (Jackson, Commons Compress)
 - Avoid overly broad `-keep` wildcards
 
-### Signed APK Verification (`v2.3.0`)
+### Signed APK Verification (`v2.3.1`)
 
-- **Application ID**: `com.af.youtube` (`versionCode` `7`, `minSdk` `26`, `targetSdk` `35`)
+- **Application ID**: `com.af.youtube` (`versionCode` `8`, `minSdk` `26`, `targetSdk` `35`)
 - **Assets**: Per-ABI splits (`armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`, `universal`); includes yt-dlp + FFmpeg, R8 minification & resource shrinking
-- **Signatures**: SHA-256 checksums published in release notes and verified via `sha256sum`
+- **Signatures**: SHA-256 checksums published in [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt) and release notes (`sha256sum`)
 
 ### Local Signing Setup
 
@@ -166,15 +165,15 @@ Equivalent environment variables: `AF_RELEASE_STORE_FILE`, `AF_RELEASE_STORE_PAS
 # Run Android Lint & assemble Debug + Release APKs
 .\gradlew.bat lintDebug assembleDebug assembleRelease
 
-# Run instrumented Compose UI & Accessibility tests on a connected Android device
+# Run instrumented Compose UI, DB, Media3, and AdBlock tests on a connected Android device
 .\gradlew.bat connectedDebugAndroidTest
 ```
 
-Latest verified suite results (`v2.3.0`):
+Latest verified suite results (`v2.3.1`):
 - **Unit Tests (`testDebugUnitTest`)**: `46` passed, `0` failed, `0` skipped across `11` test classes
-- **Android Lint (`lintDebug` &amp; `lintVitalRelease`)**: `0` errors, `0` warnings
-- **Instrumented Tests (`connectedDebugAndroidTest`)**: `25` passed, `0` failed, `0` skipped (includes `AdBlockIntegrationTest`, `DownloadDatabaseTest`, `MediaServiceIntegrationTest`)
-- **Total Test Suite**: `71 tests` (46 unit + 10 UI + 15 integration) with `100%` pass rate
+- **Android Lint (`lintDebug` &amp; `lintVitalRelease`)**: `0` errors (`lintDebug` reports 29 non-fatal warnings: dependency updates, unused resources, and icon notices)
+- **Instrumented Tests (`connectedDebugAndroidTest`)**: `29` passed, `0` failed, `0` skipped on Pixel 3a XL (Android 12 / API 32) across `AdBlockIntegrationTest`, `DownloadDatabaseTest`, `MediaServiceIntegrationTest`, `UiAndAccessibilityTest`, and `ServiceWorkerInterceptionTest`
+- **Total Verified Suite**: `75` tests (`46` unit + `29` instrumented) with `100%` pass rate
 
 ### Accessibility Compliance
 

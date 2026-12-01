@@ -19,7 +19,7 @@ We are committed to providing a welcoming, inclusive, and harassment-free experi
   - `compileSdk`: 35 (Android 15)
   - `minSdk`: 26 (Android 8.0 Oreo)
   - `targetSdk`: 35
-- **Build System**: Gradle 8.11.1+ with Android Gradle Plugin 8.7.2
+- **Build System**: Gradle 9.7.1 with Android Gradle Plugin 8.7.2
 
 ### Fork & Clone
 1. Fork the repository on GitHub: [CodeSorcerer-007/YouTube-AF](https://github.com/CodeSorcerer-007/YouTube-AF)
@@ -99,9 +99,9 @@ A PR will only be merged if it meets the **100% test pass rate mandate**:
 3. **Physical Device Verification** (Recommended for UI & Media changes):
    Connect an Android device with USB debugging enabled:
    ```bash
-   ./gradlew installDebug
+   ./gradlew installDebug connectedDebugAndroidTest
    ```
-   Verify changes on hardware. Refer to [DEVICE_TESTING_GUIDE.md](DEVICE_TESTING_GUIDE.md) for test scenarios.
+   Verify changes on hardware before opening a PR.
 
 ---
 
@@ -115,4 +115,4 @@ Before submitting your PR, confirm:
 - [ ] Updated corresponding documentation (`README.md`, `CHANGELOG.md`, etc.).
 - [ ] Conventional commit messages are used.
 
-Thank you for helping keep A/F YouTube a 10/10 application!
+Thank you for contributing to A/F YouTube!

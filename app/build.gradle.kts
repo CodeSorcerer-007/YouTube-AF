@@ -56,9 +56,9 @@ android {
 
         targetSdk = 35
 
-        versionCode = 7
+        versionCode = 8
 
-        versionName = "2.3.0"
+        versionName = "2.3.1"
 
 
 

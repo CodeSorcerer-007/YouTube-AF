@@ -54,7 +54,7 @@ interface DownloadDao {
             progressPercent = :progressPercent, 
             etaSeconds = :etaSeconds, 
             statusDetail = :statusDetail
-        WHERE id = :id
+        WHERE id = :id AND status NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
     """)
     suspend fun updateProgress(
         id: String,
@@ -135,7 +135,9 @@ interface DownloadDao {
     @Transaction
     suspend fun trimToLimit(limit: Int) {
         val idsToKeep = getTopNIds(limit)
-        deleteExcept(idsToKeep)
+        if (idsToKeep.isNotEmpty()) {
+            deleteExcept(idsToKeep)
+        }
     }
     
     @Query("SELECT id FROM downloads ORDER BY createdAtMs DESC LIMIT :limit")
@@ -152,7 +154,20 @@ interface DownloadDao {
         SET status = 'CANCELLED',
             statusDetail = 'Interrupted on restart',
             etaSeconds = -1
-        WHERE status IN ('QUEUED', 'EXTRACTING', 'DOWNLOADING', 'MERGING')
+        WHERE status IN ('QUEUED', 'FETCHING', 'DOWNLOADING', 'PROCESSING')
     """)
     suspend fun markActiveDownloadsCancelled()
+
+    /**
+     * Mark orphaned active downloads as cancelled while preserving any still scheduled in WorkManager.
+     */
+    @Query("""
+        UPDATE downloads 
+        SET status = 'CANCELLED',
+            statusDetail = 'Interrupted on restart',
+            etaSeconds = -1
+        WHERE status IN ('QUEUED', 'FETCHING', 'DOWNLOADING', 'PROCESSING')
+          AND id NOT IN (:activeIds)
+    """)
+    suspend fun markActiveDownloadsCancelledExcept(activeIds: List<String>)
 }

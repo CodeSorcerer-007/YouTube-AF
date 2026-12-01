@@ -314,7 +314,6 @@ fun InAppMiniplayerThumbnailOverlay(
     val dismissYPx = with(density) { 54.dp.toPx() }
     val dismissXPx = with(density) { 96.dp.toPx() }
     val fadeAlpha = computeMiniplayerAlpha(offsetX.value, offsetY.value, dismissXPx, dismissYPx)
-    val expandCd = stringResource(R.string.miniplayer_expand_title_cd, title)
 
     Box(
         modifier = modifier

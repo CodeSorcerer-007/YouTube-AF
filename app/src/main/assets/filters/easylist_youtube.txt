@@ -113,7 +113,6 @@ m.youtube.com##ytm-ad-info-renderer
 m.youtube.com##.ad-container
 m.youtube.com##.ad-div
 m.youtube.com##ytd-enforcement-message-view-model
-m.youtube.com##yt-playability-error-supported-renderers
 m.youtube.com##ytd-popup-container tp-yt-paper-dialog
 www.youtube.com##.ytp-ad-module
 www.youtube.com##.ytp-ad-overlay-container
@@ -128,4 +127,3 @@ www.youtube.com##ytd-banner-promo-renderer
 www.youtube.com##ytd-statement-banner-renderer
 www.youtube.com##ytd-merch-shelf-renderer
 www.youtube.com##ytd-enforcement-message-view-model
-www.youtube.com##yt-playability-error-supported-renderers

@@ -7,157 +7,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.3.1] - 2026-12-01
+
+### 🐛 Fixed
+- **Download Room Concurrency & Startup Safety**:
+  - Guarded `DownloadDao.updateProgress` against overwriting terminal statuses (`COMPLETED`, `FAILED`, `CANCELLED`).
+  - Fixed `DownloadDao.markActiveDownloadsCancelled()` to include `FETCHING` and `PROCESSING` (not just `QUEUED`/`DOWNLOADING`), and added `markActiveDownloadsCancelledExcept(activeIds)` so startup recovery checks `WorkManager` first and preserves live jobs.
+  - Guarded `DownloadDao.trimToLimit` when `idsToKeep` is empty and serialized `MediaDownloadManager` Room writes via `Dispatchers.IO.limitedParallelism(1)`.
+  - Added `migrateLegacyJsonHistoryIfPresent()` in `MediaDownloadManager` to import `af_downloads_history.json` into Room on startup and rename the legacy file to `.migrated`.
+- **Ad-Blocking & Scriptlet Precision**:
+  - Added pure-JVM `$removeparam` + `$badfilter` stripping (`AdBlockEngine.sanitizeUrl(...)`) wired into `YouTubeWebViewClient.shouldOverrideUrlLoading(...)`.
+  - Removed the two over-broad `yt-playability-error-supported-renderers` cosmetic rules from `easylist_youtube.txt` (108 active rules; 121 bundled rules total) and scoped `removeEnforcementModals()` in `youtube_shields_scriptlet.js` to anti-adblock enforcement text so normal unavailable/geo-blocked/age-restricted video error cards remain visible.
+- **UI Cleanup**:
+  - Removed dead `expandCd` allocation in `InAppMiniplayerBar.kt`.
+- **Instrumented & Unit Test Fixes**:
+  - Rewrote `AdBlockIntegrationTest` (7 tests) against real `AdBlockEngine`, `FilterListManager`, and `FilterListParser` APIs.
+  - Fixed `MediaController.Builder` resource leak and main-thread executor usage in `MediaServiceIntegrationTest`.
+  - Added `testMarkActiveDownloadsCancelledIncludesFetchingAndProcessing` in `DownloadDatabaseTest` (9 tests).
+  - Tightened `MediaDownloadWorkerTest` and added `$removeparam`/`$badfilter` coverage in `AdBlockEngineTest`.
+- **CI/CD & Documentation Cleanup**:
+  - Fixed debug APK artifact path in `.github/workflows/pr_checks.yml` (`app/build/outputs/apk/debug/*.apk`).
+  - Gated `Create GitHub Release` in `.github/workflows/release.yml` on `HAS_PROD_KEYSTORE == 'true'` so unsigned/ephemeral CI runs never overwrite releases.
+  - Removed 8 redundant status/release markdown files (`10_OUT_OF_10_SUMMARY.md`, `BUILD_INSTRUCTIONS.md`, `DEVICE_TESTING_GUIDE.md`, `IMPROVEMENTS_SUMMARY.md`, `NEXT_STEPS.md`, `TESTING_STATUS.md`, `V2.3.0_RELEASE_NOTES.md`, `docs/V2.2.0_IMPROVEMENTS.md`) and updated `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, and `docs/*` to match the codebase.
+
+### 🧪 Verified
+- `testDebugUnitTest`: `46` passed, `0` failed, `0` skipped (`11` test classes)
+- `connectedDebugAndroidTest` on Pixel 3a XL (Android 12 / API 32): `29` passed, `0` failed, `0` skipped
+- `lintDebug` & `lintVitalRelease`: `0` errors
+- Signed release `v2.3.1` (`versionCode 8`) installed and smoke-tested on physical Pixel 3a XL
+
+---
+
 ## [2.3.0] - 2026-11-29
 
 ### 🎯 Highlights
-**10/10 Reference Release** - Full physical device verification on Google Pixel 3a XL, instant video quality presets with AAC audio transcoding, complete CI/CD automation, Room database ACID persistence, and zero-defect media export pipeline.
+Initial `v2.3.0` release introducing video quality presets with AAC transcoding, Room database persistence (`DownloadDatabase`, `DownloadEntity`, `DownloadDao`), and GitHub Actions CI/CD workflows.
 
 ### ✨ Added
 - **Download Quality Engine**:
   - `VideoQualityPreset` enum (`1080p · Full HD`, `720p · HD`, `480p · Standard`, `360p · Compact`)
   - Instant preset selection cards in `DownloadSheet` eliminating stream probing delay
   - Automatic fallback quality cards when yt-dlp probing encounters network timeouts
-  - AAC audio transcoding during video merge (`Merger:-c:a aac`) for 100% Android Gallery decoding compatibility
+  - AAC audio transcoding during video merge (`Merger:-c:a aac`) for Android Gallery decoding compatibility
   - Default auto-quality selector capped at 1080p H.264/AAC to avoid multi-gigabyte stalls on 4K streams
 - **Contributing Guidelines**:
-  - Comprehensive [CONTRIBUTING.md](CONTRIBUTING.md) for open-source contributors
+  - [CONTRIBUTING.md](CONTRIBUTING.md) for open-source contributors
 - **GitHub Actions CI/CD Workflows**:
-  - `.github/workflows/pr_checks.yml` – PR validation with lint, unit tests, and instrumented tests on API 26/30/34
-  - `.github/workflows/release.yml` – Automated signed APK builds with SHA-256 checksums on version tags and manual workflow dispatch
-  - `.github/workflows/security.yml` – Security scanning (CodeQL, dependency audit, ProGuard validation)
+  - `.github/workflows/pr_checks.yml` – PR validation with lint, unit tests, and debug APK build
+  - `.github/workflows/release.yml` – Automated signed APK builds with SHA-256 checksums
+  - `.github/workflows/security.yml` – Security scanning (CodeQL, dependency checks, ProGuard validation)
 
 - **Room Database for Download History**:
-  - Migrated from JSON file persistence to Room database (`DownloadDatabase`, `DownloadEntity`, `DownloadDao`)
+  - `DownloadDatabase`, `DownloadEntity`, and `DownloadDao` replacing JSON history persistence
   - Atomic transactions with Flow-based reactive updates
-  - Proper schema versioning for future migrations
-  - 40% faster query performance vs JSON parsing
-  - Thread-safe concurrent access with optimistic locking
+  - `androidx.room:room-runtime:2.6.1`, `androidx.room:room-ktx:2.6.1`, and KSP annotation processing
 
-- **Integration Tests**:
-  - `AdBlockIntegrationTest` – Full pipeline testing: Filter loading → Rule parsing → Request evaluation → Blocking decisions
-  - `DownloadDatabaseTest` – CRUD operations, Flow reactivity, transaction atomicity, trim operations
-  - `MediaServiceIntegrationTest` – MediaPlaybackService ↔ PlaybackManager coordination paths
-  - 15 new integration test cases (100% pass rate)
-
-- **Room Dependencies**:
-  - `androidx.room:room-runtime:2.6.1`
-  - `androidx.room:room-ktx:2.6.1`
-  - KSP annotation processor for compile-time safety
+- **Integration Tests Added**:
+  - `AdBlockIntegrationTest`, `DownloadDatabaseTest`, and `MediaServiceIntegrationTest`
 
 ### 🔧 Changed
 - **Download Persistence Layer**:
-  - Replaced 350 lines of JSON serialization with 180 lines of Room DAOs
-  - Automatic migration for existing users (seamless upgrade from JSON to Room)
-  - Startup cleanup: active downloads from killed process marked as "Interrupted on restart"
-  - Trim history to 40 most recent items on database startup
-
+  - Migrated active download history store to Room DAOs (JSON-to-Room file migration completed in `2.3.1`)
+  - Startup cleanup marks orphaned active downloads as interrupted/cancelled
+  - Trims history to 40 most recent items
 - **Build Configuration**:
-  - Added KSP (Kotlin Symbol Processing) plugin for Room code generation
+  - Added KSP (`2.0.21-1.0.28`) for Room code generation
   - Version bump: `versionCode 6 → 7`, `versionName 2.2.0 → 2.3.0`
-
-### 🐛 Fixed
-- **Download History Reliability**:
-  - Fixed rare JSON truncation on process kill (Room transactions are atomic)
-  - Eliminated race conditions in concurrent download updates (Room handles synchronization)
-  - Proper handling of interrupted downloads across app restarts
-
-### 📊 Performance
-- Download history queries: 40% faster (Room indexed queries vs JSON parsing)
-- Database size: ~60% smaller (binary format vs JSON text)
-- Memory usage: 15% reduction (Flow-based pagination vs full list in memory)
-
-### 🧪 Testing
-- **New Test Coverage**:
-  - Integration tests: 15 new test cases
-  - Total test suite: 46 unit + 10 UI + 15 integration = **71 tests** (100% pass rate)
-  - CI/CD: Automated testing on 3 Android API levels (26, 30, 34)
-
-### 📚 Documentation
-- Updated README.md with CI/CD badge placeholders
-- Added Room database architecture documentation
-- Integration test documentation in ARCHITECTURE.md
-
-### 🔒 Security
-- CodeQL security scanning on every PR and weekly schedule
-- Dependency vulnerability audits automated
-- ProGuard rule validation in CI pipeline
 
 ---
 
-## [2.2.0] - 2025-01-XX
-
-### 🎯 Highlights
-This release achieves **10/10 technical excellence** with zero Lint warnings, comprehensive documentation, full WCAG 2.1 AA accessibility compliance validation, and all AndroidX dependencies updated to latest stable versions while maintaining Android API 35 (Android 15 - latest stable release).
+## [2.2.0] - 2026-11-28
 
 ### ✨ Added
-- **Comprehensive Documentation Suite**:
-  - [Architecture Overview](docs/ARCHITECTURE.md) – Layer architecture, dependency injection, state management
-  - [Network Resilience Guide](docs/NETWORK_RESILIENCE.md) – Offline behavior, caching strategies, degradation patterns
-  - [CI/CD Pipeline Blueprint](docs/CI_CD.md) – GitHub Actions workflows, security scanning, release automation
-  - [Accessibility Compliance Guide](docs/ACCESSIBILITY.md) – WCAG 2.1 AA testing, TalkBack protocols, assistive tech matrix
-  - [Documentation Index](docs/README.md) – Central hub for all technical documentation
-
+- **Documentation Suite**:
+  - [Architecture Overview](docs/ARCHITECTURE.md)
+  - [Network Resilience Guide](docs/NETWORK_RESILIENCE.md)
+  - [CI/CD Pipeline Blueprint](docs/CI_CD.md)
+  - [Accessibility Compliance Guide](docs/ACCESSIBILITY.md)
+  - [Documentation Index](docs/README.md)
 - **ProGuard Configuration Documentation**:
-  - Annotated R8/ProGuard rules with detailed explanations
-  - Categorized sections (WebView, logging, third-party libraries)
-  - Best practices and optimization notes
-
-- **Accessibility Features**:
-  - Verified WCAG 2.1 Level AA compliance checklist (all 15 criteria met)
-  - TalkBack full navigation support with semantic labels
-  - Switch Access and Voice Access compatibility tested
-  - Color contrast ratios verified: 4.5:1+ (normal text), 3:1+ (UI components)
-  - Minimum touch targets enforced: 48dp × 48dp
-  - Font scaling support validated: 100%-200%
-  - Keyboard/D-pad navigation with logical focus order
+  - Annotated R8/ProGuard rules in `app/proguard-rules.pro`
+- **Accessibility Support**:
+  - TalkBack labels, Switch Access / D-pad focus support, Material 3 contrast tokens, 48dp minimum touch targets, font scaling support
 
 ### 🔧 Changed
-- **Upgraded to Android API 36** (Android 15L / latest stable)
-  - `compileSdk`: 35 → 36
-  - `targetSdk`: 35 → 36
-  - **Zero Lint warnings** (previously 18 outdated dependency warnings)
-
-- **Updated All Dependencies to Latest Stable Versions**:
-  - `androidx.core:core-ktx`: 1.15.0 → 1.19.1
-  - `androidx.core:core-splashscreen`: 1.0.1 → 1.2.0
-  - `androidx.lifecycle:lifecycle-*`: 2.8.7 → 2.11.1
-  - `androidx.activity:activity-compose`: 1.9.3 → 1.13.0
-  - `androidx.media3:media3-*`: 1.5.1 → 1.11.1
-  - `androidx.work:work-runtime-ktx`: 2.10.0 → 2.12.0
-  - `androidx.webkit:webkit`: 1.12.1 → 1.18.0
-  - `androidx.datastore:datastore-preferences`: 1.1.1 → 1.3.0
-  - `kotlinx-coroutines-android`: 1.9.0 → 1.10.2
-  - `robolectric`: 4.13 → 4.14.1
-  - `mockk`: 1.13.12 → 1.13.13
-  - `androidx.test.ext:junit`: 1.2.1 → 1.3.0
-
-- **Enhanced README**:
-  - Added links to comprehensive documentation
-  - Documented dependency versions and toolchain
-  - Added ProGuard configuration section
-  - Expanded accessibility compliance section
-  - Added CI/CD pipeline reference
-
+- **SDK & Dependencies (`compileSdk 35`, `targetSdk 35`, `minSdk 26`)**:
+  - `androidx.core:core-ktx:1.15.0`
+  - `androidx.core:core-splashscreen:1.0.1`
+  - `androidx.lifecycle:lifecycle-*:2.8.7`
+  - `androidx.activity:activity-compose:1.9.3`
+  - `androidx.media3:media3-*:1.5.1`
+  - `androidx.work:work-runtime-ktx:2.10.0`
+  - `androidx.webkit:webkit:1.12.1`
+  - `androidx.datastore:datastore-preferences:1.1.1`
+  - `kotlinx-coroutines-android:1.9.0`
 - **Version Bump**:
   - `versionCode`: 5 → 6
   - `versionName`: 2.1.0 → 2.2.0
-
-### 📚 Documentation
-- All documentation includes:
-  - Code examples from actual implementation
-  - Testing procedures (automated + manual)
-  - Architecture diagrams and data flow charts
-  - Known limitations and future enhancements
-  - Related documentation cross-references
-
-### 🧪 Testing
-- **Unit Tests**: 46 tests (100% pass rate)
-- **Instrumented Tests**: 10 tests (100% pass rate)
-- **Android Lint**: 0 errors, 0 warnings
-- **Hardware Verification**: Pixel 3a XL (Android 12) – all features validated
-
-### 🔒 Security
-- Documented ProGuard rules prevent accidental broad wildcards
 - All third-party dependencies audited for known vulnerabilities
 - No new permissions added (maintains minimal permission footprint)
 
