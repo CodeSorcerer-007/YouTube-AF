@@ -144,7 +144,7 @@ fun LuxuryTopBar(
                             .size(26.dp)
                             .clip(RoundedCornerShape(7.dp))
                             .border(0.8.dp, semanticColors.hairline.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
-                            .background(Color(0xFF0B0B0F)),
+                            .background(Color.Black),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(

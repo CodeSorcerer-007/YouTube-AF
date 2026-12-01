@@ -4,39 +4,32 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Letter A -->
+    <!-- Bold rounded A -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M3.2,17.5 L3.2,9.5 C3.2,7.2 4.5,6.5 6.0,6.5 C7.5,6.5 8.8,7.2 8.8,9.5 L8.8,17.5" />
     <path
         android:strokeColor="#FFFFFF"
         android:strokeWidth="2.2"
         android:strokeLineCap="round"
+        android:pathData="M3.6,12.8 L8.4,12.8" />
+    <!-- Center Play Triangle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M10.8,8.5 L15.8,12.0 L10.8,15.5 Z" />
+    <!-- Bold rounded F -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M3.5,18.5 L7.5,5.5 L11.5,18.5" />
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.0"
-        android:strokeLineCap="round"
-        android:pathData="M5.2,14 L9.8,14" />
-    <!-- Slash -->
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.0"
-        android:strokeLineCap="round"
-        android:pathData="M13,18.5 L15,5.5" />
-    <!-- Letter F -->
+        android:pathData="M17.5,17.5 L17.5,6.5 L21.2,6.5" />
     <path
         android:strokeColor="#FFFFFF"
         android:strokeWidth="2.2"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M17.5,18.5 L17.5,5.5" />
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.0"
-        android:strokeLineCap="round"
-        android:pathData="M17.5,5.5 L22,5.5" />
-    <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.0"
-        android:strokeLineCap="round"
-        android:pathData="M17.5,11.5 L21,11.5" />
+        android:pathData="M17.5,12.0 L20.6,12.0" />
 </vector>

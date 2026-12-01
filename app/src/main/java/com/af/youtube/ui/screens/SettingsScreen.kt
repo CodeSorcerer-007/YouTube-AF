@@ -639,7 +639,7 @@ fun SettingsScreen(
                                 .size(42.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .border(0.8.dp, semanticColors.hairline.copy(alpha = 0.6f), RoundedCornerShape(11.dp))
-                                .background(Color(0xFF0B0B0F)),
+                                .background(Color.Black),
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
